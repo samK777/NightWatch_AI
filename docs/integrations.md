@@ -60,3 +60,56 @@ Source: `@future-agi/omega-core@1.5.0`, `dist/types.d.ts` (`SandboxPolicy`):
 How the crew uses it: `createShellSubagentProfile({ runtime: "code-agent", command: "tirion", args })`,
 run by `new CommandSubagentRunner().run({ task, profile, sandbox })` with
 `new LocalSandbox({ mode: "local", root: worktree, inheritEnv: false, secretEnv })`.
+
+## Omega: crash-safe workflow (recipe 39)
+
+Source: https://github.com/future-agi/omega/tree/main/examples/cookbook/39-crash-safe-workflow (read 2026-12-18)
+
+> With no `edges`, `defineWorkflow` connects the steps in order, so each step runs in its own superstep.
+
+> A tool step's output is the tool result, `{ id, name, ok, content }` […] A template that is the whole
+> string keeps the value's type […] A template inside a longer string becomes text.
+
+> A tool step fails when its tool throws or returns `ok: false`, unless the step sets `failOnError: false`.
+
+> After every superstep the runner takes an `after_superstep` checkpoint and passes it to `onEvent` as a
+> `workflow.checkpointed` event. It awaits the handler before it schedules the next superstep. So a saver
+> that writes synchronously, like this one, is write-through.
+
+> Writing a temporary file and renaming it means a kill during a write leaves the previous checkpoint whole.
+
+> If the saver throws, the run fails at that checkpoint, and nothing after it runs.
+
+> `resume` first checks that every step and edge the checkpoint names exists in the workflow you pass. Then
+> it restores the step outputs and records from `checkpoint.state`, and starts at the checkpoint's `nextNodeIds`.
+
+> The step that was running when the process died runs again on resume, because a checkpoint is taken only
+> between supersteps.
+
+> Without one [a durable tool journal], the tool step that was running when the process died runs again on resume.
+
+Source: `@future-agi/omega-core@1.5.0` type declarations:
+
+- `framework.d.ts`: `defineWorkflow(options: DefineWorkflowOptions): OmegaWorkflow` (`.workflow` is the
+  `AgentWorkflow`); `inputStep(id?, options?)`; `toolStep(id: string, toolLike: ToolName | ToolDefinition,
+  options?: OmegaToolWorkflowStepOptions)` with `arguments?: JsonObject`, `retry?`, `failOnError?`;
+  `outputStep(id?, options?)` with `inputFrom?: string`; `tool(definition: OmegaToolDefinitionInput)`.
+- `tools.d.ts`: `new ToolRegistry(options?)`, `register(tool: ToolDefinition): this`.
+- `models.d.ts`: `new ProviderRegistry()`.
+- `runtime.d.ts`: `new OmegaRuntime(options?: OmegaRuntimeOptions)` with `tools?: ToolRegistry`, `providers?: ProviderRegistry`.
+- `workflow.d.ts`: `new AgentWorkflowRunner(options?: AgentWorkflowRunnerOptions)` with `runtime`, `agents`,
+  `onEvent` ("Awaited for each event") and `journal?: RuntimeJournalOptions | false` ("With none, tool nodes
+  re-run on resume"); `run(workflow: AgentWorkflow, input: AgentWorkflowRunInput)`; `resume(workflow:
+  AgentWorkflow, input: AgentWorkflowRunInput, options: AgentWorkflowResumeOptions)` with `checkpoint:
+  AgentWorkflowCheckpoint`; `AgentWorkflowCheckpoint` has `phase: "after_superstep" | "waiting" | "failed" |
+  "finished"`, `superstep`, `completedNodeIds`, `nextNodeIds`, `state: JsonObject`; `AgentWorkflowStreamEvent`
+  has `kind`, `workflowRunId`, `checkpoint?`, `step?` and `path?` (`[]` for the runner's own events).
+
+How the crew uses it (`src/remediation.ts`): `input -> validate -> fix -> test -> guard -> final`, each
+working step a tool step whose argument is the previous step's whole `content` (`"{{nodes.fix.content}}"`),
+so the handoff so far travels in the checkpoint. The saver writes `{workflowRunId, checkpoint}` to
+`<stateDir>/<finding>.checkpoint.json` (temp file, fsync, rename) and logs it to `runs/<run_id>.jsonl`.
+`resumeRemediation` calls `runner.resume(workflow, { input: checkpoint.state.input }, { checkpoint })`.
+The runner is built with `journal: false` on purpose: the in-flight step must re-run on resume (the Fixer
+always starts again on a clean branch), and a process-wide journal would refuse to re-run it. So the
+`OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT` warning the recipe mentions is not printed.
