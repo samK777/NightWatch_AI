@@ -1,0 +1,21 @@
+# D9 sandbox proof, real Docker run
+# date: 2026-12-18T14:17:18Z  docker: 29.5.2 linux/aarch64  image: alpine:3.20
+# command: NW_REQUIRE_DOCKER=1 node --test test/sandbox.test.ts
+fatal: not a valid object name: no-such-ref
+✔ buildDockerArgs sets no network, caps, no privileges, no host mounts and no pulls (0.731084ms)
+✔ gitArchive holds the ref's tracked files only (68.233791ms)
+✔ a bad ref or a missing docker binary comes back as an error, never a throw (67.410875ms)
+✔ D9 no network: the container sees only the loopback interface (272.923958ms)
+✔ D9 killed at the timeout, and the container is gone (3180.839208ms)
+✔ D9 host repo untouched even when the tests wipe the working copy (296.012125ms)
+✔ exit codes and the JUnit report come back from the container (576.501583ms)
+✔ a missing image is a sandbox error, not a test failure (127.4235ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4786.989625
+# exit: 0
