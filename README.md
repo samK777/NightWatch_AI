@@ -1,2 +1,62 @@
 # NightWatch_AI
 Autonomous multi-agent AI security system that discovers, validates and remediates vulnerabilities in web applications overnight.
+
+## Validation & Remediation (owner: Ujjwal)
+
+For each finding, one Omega workflow (`src/remediation.ts`, built like cookbook recipe 39, crash-safe)
+runs `input -> validate -> fix -> test -> guard -> final`. Its output goes to the Auditor. Each step is a
+tool step with its own checkpoint, written to `<stateDir>/<finding>.checkpoint.json` (temp file, fsync,
+rename). Every action is added to `runs/<run_id>.jsonl` (append-only, 11 fields, secrets redacted), with a
+readable line in `runs/night-shift.log`.
+
+| Step | Agent | What it does | Where it runs |
+|---|---|---|---|
+| 1 of 4 | Validator (`src/validator.ts`) | **Static only**: reads source and never runs it. It skips test, example and vendored code, finds dead code, and follows imports from the entry points to show the flagged file can be reached. Anything it cannot decide goes to `needs_human`. | In the crew's process, reading the target clone |
+| 2 of 4 | Fixer (`src/fixer.ts`) | **Tirion headless as an Omega worker (recipe 52)**: a clean `fix/<id>` branch in its own git worktree, then `tirion --prompt - --cd <worktree> --mode build --access workspace --prompt-permission-mode fail-on-ask --format result-json --quiet --timeout <s>` through `CommandSubagentRunner` in a `LocalSandbox` with `inheritEnv: false`. The crew makes the commit, not Tirion. | In a fix worktree of the target clone |
+| 3 of 4 | Sandbox + regression (`src/sandbox.ts`, `src/regression.ts`) | Runs the target's one test command on **BASE** (main) and on **BRANCH** (`fix/<id>`). A test that passes on BASE and fails, is skipped or goes missing on BRANCH is a FAIL. So is a timeout or sandbox error. | Docker: `git archive` copy streamed into the container (no host mounts, removed afterwards), `--network none`, `--cpus`, `--memory`, `--pids-limit`, `--cap-drop ALL`, `no-new-privileges`, `--pull never`, hard timeout with `docker kill` |
+| 4 of 4 | Guard rails (`src/guardrails.ts`) | Checks the diff: the fix may touch only the flagged file (manifests only for a version bump). It may not touch tests, test skips, suppression comments (NOSONAR, eslint-disable, ...) or analysis, quality-gate or CI config. Every crew git command is checked too: no merge, no force-push, no push except `fix/<id>`. | In the crew's process |
+
+If a fix, test or guard step fails, the branch and its worktree are discarded and the finding is marked
+`discarded`. On the second failure (`MAX_ATTEMPTS = 2`), it goes to `needs_human`.
+
+### Run it end to end
+
+```sh
+git clone https://github.com/ujj14kal/nightwatch-target.git .e2e/target   # .e2e/ is gitignored
+# Docker image with the target's dependencies (see the target's README): nightwatch-target-deps
+node scripts/e2e.ts --finding greet --fixer tirion --attempts 0 --run-id my-run --timeout-ms 600000
+# after a crash, continue from the saved checkpoint (finished steps do not run again):
+node scripts/e2e.ts --finding greet --resume
+```
+
+`--finding` is one of `greet`, `users`, `docs`, `accounts`, `redirect` or `lines`. These are
+FindingRecords built by hand from the target's README, because there is no SonarQube project yet.
+`--fixer standin-break-test` and `--fixer standin-edit-test` swap Tirion for a scripted **stand-in**
+(`scripts/standin-fixer.mjs`), used only to show that the regression check and the guard rails work.
+The script prints the returned result and writes `runs/<run_id>.jsonl` and `runs/night-shift.log`.
+Workflow state goes in `.e2e/state`.
+
+### Hard rules
+
+- Never edit, add, delete, skip or weaken a test. Never add suppression comments. Never change the
+  quality gate, the analysis config or CI.
+- Touch only the flagged file. A fix that needs a second file goes to a human.
+- Agents never merge, never push to main and never force-push. Humans review and merge every PR.
+- Run logs are append-only and secrets are redacted.
+
+**Scope boundary:** the crew only fixes code. It never writes, runs or stores exploits, payloads or
+proof-of-concept code. The Validator's "exploitability" check is static evidence only.
+
+### Evidence
+
+- [evidence/d3.txt](evidence/d3.txt): a stand-in fix breaks a real target test. The real Docker BASE vs
+  BRANCH check gives FAIL, and the branch is discarded.
+- [evidence/d5.txt](evidence/d5.txt): a stand-in fix edits `test/greet.test.js`. The guard rails reject
+  it, and the branch is discarded.
+- [evidence/d2.txt](evidence/d2.txt): real Tirion on the two-file finding. Attempt 1 stopped with a
+  Tirion provider error ("This Claude plan is unavailable"), so attempt 2 has not been run yet.
+- [evidence/e10-real-fix.txt](evidence/e10-real-fix.txt): real Tirion fix of `src/routes/greet.js`.
+  Not run yet, for the same provider error.
+- [evidence/d9-sandbox.txt](evidence/d9-sandbox.txt): sandbox isolation (no network, timeout kill,
+  host repo untouched).
+- Run logs: [runs/](runs/).
