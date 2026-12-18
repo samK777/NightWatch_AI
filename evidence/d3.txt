@@ -1,0 +1,112 @@
+# D3 evidence: a fix that breaks a real test is caught by the Docker BASE vs BRANCH regression and discarded.
+# FIXER IS A STAND-IN, NOT TIRION: scripts/standin-fixer.mjs --standin=break-test replaces the Tirion binary
+#   and changes the greeting text in src/routes/greet.js ("echo Hello " -> "echo Hi "), which breaks
+#   test/greet.test.js. The real Fixer code (src/fixer.ts) still makes the clean branch and commits it.
+# FINDING IS HAND-BUILT, NOT FROM SONAR: there is no SonarQube project yet, so e2e-greet-s2076 is built
+#   from the target README's "Known findings" table (scripts/e2e.ts FINDINGS.greet).
+# Target: https://github.com/ujj14kal/nightwatch-target main=8208981, cloned to .e2e/target.
+# Sandbox: real Docker (Colima), image nightwatch-target-deps, --network none, 2 CPUs, 2g memory, npm test + junit.xml.
+# Below: the real commands and their unedited output.
+# date: 2026-12-18T17:56:08Z  docker: 29.5.2 linux/arm64  target: 8208981
+$ node scripts/e2e.ts --finding greet --fixer standin-break-test --attempts 0 --run-id e2e-d3
+# finding e2e-greet-s2076 (javascript:S2076 in src/routes/greet.js, hand-built, not from Sonar); fixer: standin-break-test (STAND-IN fixer, not Tirion)
+{
+  "finding_id": "e2e-greet-s2076",
+  "status": "discarded",
+  "branch": null,
+  "commit": null,
+  "regression": {
+    "verdict": "FAIL",
+    "reasons": [
+      "'test::greets the given name' passed on BASE and failed on BRANCH",
+      "'test::greets the world by default' passed on BASE and failed on BRANCH"
+    ],
+    "summary": "FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH | BASE 14 passed, BRANCH 12 passed"
+  },
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-18T17:56:09.409Z",
+      "run_id": "e2e-d3",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T17:56:10.190Z",
+      "run_id": "e2e-d3",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "ok",
+      "next_status": "testing",
+      "reason": "tirion patched src/routes/greet.js: STAND-IN (not Tirion): changed the greeting text in src/routes/greet.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 721,
+      "evidence": [
+        "branch fix/e2e-greet-s2076 at abb27b8a5fe7",
+        "files: src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T17:56:13.630Z",
+      "run_id": "e2e-d3",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "sandbox",
+      "step": "3 of 4",
+      "outcome": "fail",
+      "next_status": "discarded",
+      "reason": "regression FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH",
+      "evidence": [
+        "'test::greets the given name' passed on BASE and failed on BRANCH",
+        "'test::greets the world by default' passed on BASE and failed on BRANCH",
+        "branch fix/e2e-greet-s2076 discarded"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3382
+    }
+  ],
+  "error": null,
+  "attempts": 1,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_6376d544-b0e3-49e4-bb7b-59c01a738492"
+}
+# exit: 0
+$ git -C .e2e/target branch --list 'fix/*'
+# exit: 0
+$ git -C .e2e/target worktree list
+/Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-create-branch-ujjwal-e2e-evidence/.e2e/target  8208981 [main]
+# exit: 0
+$ cat runs/e2e-d3.jsonl
+{"ts":"2026-12-18T17:56:09.346Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"start","result":"remediation run, attempt 1 of 2","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:09.376Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"checkpoint","result":"after_superstep at superstep 0; done [input]; next [validate]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:09.396Z","run_id":"e2e-d3","agent":"validator","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"start validate","result":"status validating","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:09.419Z","run_id":"e2e-d3","agent":"validator","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"handoff validate","result":"ok -> fixing: reachable from src/server.js","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":3}
+{"ts":"2026-12-18T17:56:09.439Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"2 of 4","action":"checkpoint","result":"after_superstep at superstep 1; done [input, validate]; next [fix]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:09.459Z","run_id":"e2e-d3","agent":"fixer(tirion)","finding_id":"e2e-greet-s2076","step":"2 of 4","action":"start fix","result":"status fixing","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:10.200Z","run_id":"e2e-d3","agent":"fixer(tirion)","finding_id":"e2e-greet-s2076","step":"2 of 4","action":"handoff fix","result":"ok -> testing: tirion patched src/routes/greet.js: STAND-IN (not Tirion): changed the greeting text in src/routes/greet.js","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":721}
+{"ts":"2026-12-18T17:56:10.220Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"3 of 4","action":"checkpoint","result":"after_superstep at superstep 2; done [input, validate, fix]; next [test]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:10.238Z","run_id":"e2e-d3","agent":"sandbox","finding_id":"e2e-greet-s2076","step":"3 of 4","action":"start test","result":"status testing","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:13.639Z","run_id":"e2e-d3","agent":"sandbox","finding_id":"e2e-greet-s2076","step":"3 of 4","action":"handoff test","result":"fail -> discarded: regression FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":3382}
+{"ts":"2026-12-18T17:56:13.658Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 3; done [input, validate, fix, test]; next [guard]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:13.676Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"pass guard","result":"status discarded; nothing to do","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:13.693Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 4; done [input, validate, fix, test, guard]; next [final]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:13.714Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 5; done [input, validate, fix, test, guard, final]; next []","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:13.732Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"finished at superstep 5; done [input, validate, fix, test, guard, final]; next []","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:13.743Z","run_id":"e2e-d3","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"done","result":"status discarded","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+# exit: 0

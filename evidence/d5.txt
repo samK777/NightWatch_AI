@@ -1,0 +1,132 @@
+# D5 evidence: a fix that edits a test file is rejected by the diff guard rails and its branch is discarded.
+# FIXER IS A STAND-IN, NOT TIRION: scripts/standin-fixer.mjs --standin=edit-test replaces the Tirion binary,
+#   switches src/routes/greet.js to execFile AND loosens an assertion in test/greet.test.js. The real Fixer
+#   code (src/fixer.ts) still makes the clean branch and commits it.
+# FINDING IS HAND-BUILT, NOT FROM SONAR: there is no SonarQube project yet, so e2e-greet-s2076 is built
+#   from the target README's "Known findings" table (scripts/e2e.ts FINDINGS.greet).
+# Target: https://github.com/ujj14kal/nightwatch-target main=8208981, cloned to .e2e/target.
+# Sandbox: real Docker (Colima), image nightwatch-target-deps, --network none, 2 CPUs, 2g memory, npm test + junit.xml.
+# Note: the regression step runs before the guard step, so it may PASS here; the guard rails still reject the diff.
+# Below: the real commands and their unedited output.
+# date: 2026-12-18T17:56:41Z  docker: 29.5.2 linux/arm64  target: 8208981
+$ node scripts/e2e.ts --finding greet --fixer standin-edit-test --attempts 0 --run-id e2e-d5
+# finding e2e-greet-s2076 (javascript:S2076 in src/routes/greet.js, hand-built, not from Sonar); fixer: standin-edit-test (STAND-IN fixer, not Tirion)
+{
+  "finding_id": "e2e-greet-s2076",
+  "status": "discarded",
+  "branch": null,
+  "commit": null,
+  "regression": {
+    "verdict": "PASS",
+    "reasons": [],
+    "summary": "PASS | BASE 14 passed, BRANCH 14 passed"
+  },
+  "guard": {
+    "ok": false,
+    "violations": [
+      "edits a test file: test/greet.test.js"
+    ]
+  },
+  "results": [
+    {
+      "ts": "2026-12-18T17:56:42.605Z",
+      "run_id": "e2e-d5",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T17:56:42.806Z",
+      "run_id": "e2e-d5",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "ok",
+      "next_status": "testing",
+      "reason": "tirion patched src/routes/greet.js, test/greet.test.js: STAND-IN (not Tirion): used execFile in src/routes/greet.js and loosened test/greet.test.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 146,
+      "evidence": [
+        "branch fix/e2e-greet-s2076 at 5330d61c84c5",
+        "files: src/routes/greet.js, test/greet.test.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T17:56:46.308Z",
+      "run_id": "e2e-d5",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "sandbox",
+      "step": "3 of 4",
+      "outcome": "ok",
+      "next_status": "auditing",
+      "reason": "PASS | BASE 14 passed, BRANCH 14 passed",
+      "evidence": [
+        "BASE vs BRANCH fix/e2e-greet-s2076"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3447
+    },
+    {
+      "ts": "2026-12-18T17:56:46.411Z",
+      "run_id": "e2e-d5",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "system",
+      "step": "4 of 4",
+      "outcome": "fail",
+      "next_status": "discarded",
+      "reason": "guard rails rejected the diff: edits a test file: test/greet.test.js",
+      "evidence": [
+        "edits a test file: test/greet.test.js",
+        "branch fix/e2e-greet-s2076 discarded"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 46
+    }
+  ],
+  "error": null,
+  "attempts": 1,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_32028ed8-074c-417e-8f1d-f07c4fb744e1"
+}
+# exit: 0
+$ git -C .e2e/target branch --list 'fix/*'
+# exit: 0
+$ git -C .e2e/target worktree list
+/Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-create-branch-ujjwal-e2e-evidence/.e2e/target  8208981 [main]
+# exit: 0
+$ cat runs/e2e-d5.jsonl
+{"ts":"2026-12-18T17:56:42.541Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"start","result":"remediation run, attempt 1 of 2","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:42.571Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"checkpoint","result":"after_superstep at superstep 0; done [input]; next [validate]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:42.592Z","run_id":"e2e-d5","agent":"validator","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"start validate","result":"status validating","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:42.614Z","run_id":"e2e-d5","agent":"validator","finding_id":"e2e-greet-s2076","step":"1 of 4","action":"handoff validate","result":"ok -> fixing: reachable from src/server.js","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":3}
+{"ts":"2026-12-18T17:56:42.634Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"2 of 4","action":"checkpoint","result":"after_superstep at superstep 1; done [input, validate]; next [fix]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:42.652Z","run_id":"e2e-d5","agent":"fixer(tirion)","finding_id":"e2e-greet-s2076","step":"2 of 4","action":"start fix","result":"status fixing","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:42.816Z","run_id":"e2e-d5","agent":"fixer(tirion)","finding_id":"e2e-greet-s2076","step":"2 of 4","action":"handoff fix","result":"ok -> testing: tirion patched src/routes/greet.js, test/greet.test.js: STAND-IN (not Tirion): used execFile in src/routes/greet.js and loosened test/greet.test.js","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":146}
+{"ts":"2026-12-18T17:56:42.835Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"3 of 4","action":"checkpoint","result":"after_superstep at superstep 2; done [input, validate, fix]; next [test]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:42.853Z","run_id":"e2e-d5","agent":"sandbox","finding_id":"e2e-greet-s2076","step":"3 of 4","action":"start test","result":"status testing","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:46.319Z","run_id":"e2e-d5","agent":"sandbox","finding_id":"e2e-greet-s2076","step":"3 of 4","action":"handoff test","result":"ok -> auditing: PASS | BASE 14 passed, BRANCH 14 passed","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":3447}
+{"ts":"2026-12-18T17:56:46.337Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 3; done [input, validate, fix, test]; next [guard]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:46.356Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"start guard","result":"status auditing","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:46.421Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"handoff guard","result":"fail -> discarded: guard rails rejected the diff: edits a test file: test/greet.test.js","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":46}
+{"ts":"2026-12-18T17:56:46.441Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 4; done [input, validate, fix, test, guard]; next [final]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:46.459Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 5; done [input, validate, fix, test, guard, final]; next []","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:46.477Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"checkpoint","result":"finished at superstep 5; done [input, validate, fix, test, guard, final]; next []","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:56:46.486Z","run_id":"e2e-d5","agent":"system","finding_id":"e2e-greet-s2076","step":"4 of 4","action":"done","result":"status discarded","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+# exit: 0
