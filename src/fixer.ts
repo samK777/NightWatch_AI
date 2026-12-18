@@ -73,6 +73,12 @@ export interface FixResult {
 /** Exit code Tirion documents as "provider connection lost; running it again is safe". */
 export const TIRION_TRANSIENT_EXIT = 75;
 
+/**
+ * Non-secret variables Tirion needs to find its signed-in model login on macOS. Without them a
+ * Claude plan session fails with "This Claude plan is unavailable" (seen 2026-12-18).
+ */
+export const TIRION_LOGIN_ENV = ["USER", "LOGNAME"];
+
 export function buildFixPrompt(f: FindingRecord): string {
   const lines = [
     `Fix one SonarQube ${f.type === "VULNERABILITY" ? "vulnerability" : "security hotspot"} in this repository.`,
@@ -219,7 +225,7 @@ export async function runTirion(cfg: FixerConfig, worktree: string, task: string
     mode: "local",
     root: worktree,
     inheritEnv: false,
-    secretEnv: cfg.secretEnv ?? [],
+    secretEnv: [...TIRION_LOGIN_ENV, ...(cfg.secretEnv ?? [])],
     timeoutMs: hardLimit,
   });
   const runner = cfg.runner ?? new CommandSubagentRunner({ defaultTimeoutMs: hardLimit });

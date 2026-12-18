@@ -33,7 +33,7 @@ process.stdin.on("end", () => {
       appendFileSync(join(cd, file), "// fixed\n");
       return result("completed", 0, "Replaced exec with execFile.");
     case "env":
-      writeFileSync(join(cd, file), process.env.NW_PARENT_SECRET ?? "no secret");
+      writeFileSync(join(cd, file), `${process.env.NW_PARENT_SECRET ?? "no secret"} user=${process.env.USER ? "set" : "unset"}`);
       return result("completed", 0, "wrote env");
     case "noop":
       return result("completed", 0, "I changed nothing.\nThe input is already validated upstream.");

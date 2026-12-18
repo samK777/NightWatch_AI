@@ -130,9 +130,9 @@ test("the parent's secrets do not reach tirion unless named in secretEnv", async
   process.env.NW_PARENT_SECRET = "s3cr3t-value";
   try {
     const hidden = await runFixer(finding, cfg("env"), ctx());
-    assert.equal(readFileSync(join(hidden.worktree as string, "src/run.js"), "utf8"), "no secret");
+    assert.equal(readFileSync(join(hidden.worktree as string, "src/run.js"), "utf8"), `no secret user=${process.env.USER ? "set" : "unset"}`);
     const shared = await runFixer(finding, cfg("env", { secretEnv: ["NW_PARENT_SECRET"] }), ctx());
-    assert.equal(readFileSync(join(shared.worktree as string, "src/run.js"), "utf8"), "s3cr3t-value");
+    assert.equal(readFileSync(join(shared.worktree as string, "src/run.js"), "utf8"), `s3cr3t-value user=${process.env.USER ? "set" : "unset"}`);
   } finally {
     delete process.env.NW_PARENT_SECRET;
   }
