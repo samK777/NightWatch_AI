@@ -1,0 +1,50 @@
+# finding e2e-lines-s2076 (javascript:S2076 in src/routes/lines.js, hand-built, not from Sonar); fixer: tirion (real)
+{
+  "finding_id": "e2e-lines-s2076",
+  "status": "discarded",
+  "branch": null,
+  "commit": null,
+  "regression": null,
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-18T19:29:58.769Z",
+      "run_id": "d2-astra",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/lines.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T19:30:31.315Z",
+      "run_id": "d2-astra",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "fail",
+      "next_status": "discarded",
+      "reason": "tirion incomplete, exit 1",
+      "tokens_in": 73029,
+      "tokens_out": 742,
+      "cost": 0.096494,
+      "duration_ms": 32496,
+      "evidence": [
+        "tirion session sess_56e7f20d98cf40b1"
+      ]
+    }
+  ],
+  "error": null,
+  "attempts": 1,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_698e7ffe-d5f5-4fd2-9639-278d4032df38"
+}

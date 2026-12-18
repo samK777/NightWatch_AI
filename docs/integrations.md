@@ -5,6 +5,16 @@ is not documented here or in the installed package's own type declarations.
 
 ## Tirion headless (Fixer, E6)
 
+Source: bundled Tirion docs, `docs/external/getting-started/install.md`, “Change the provider or model after installing” (chunk `819cba01c4daee54`):
+
+> For one launch, pass `--build-provider-profile` (saved profiles only) and
+> `--build-base-model`, or set `TIRION_BUILD_PROVIDER_PROFILE` (built-in
+> names too) and `TIRION_BUILD_BASE_MODEL`.
+
+The Astra runs used `chatgpt` and `gpt-6.3-astra` respectively. Pass both variable names via
+`--secret-env TIRION_BUILD_PROVIDER_PROFILE --secret-env TIRION_BUILD_BASE_MODEL` to `scripts/e2e.ts`
+so Omega forwards the selection without inheriting the whole environment. Profile names are local.
+
 Source: https://www.tirioncode.com/docs/automation/ (read 2026-12-18)
 
 > `--prompt` runs one prompt without opening an interactive session, and exits when the work is done.

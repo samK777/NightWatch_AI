@@ -56,10 +56,17 @@ proof-of-concept code. The Validator's "exploitability" check is static evidence
 - [Initial D2 run](evidence/d2.txt): Tirion could not access its signed-in provider. After the login
   environment fix, [two attempts](evidence/d2-quota.txt) reached `discarded` then `needs_human`.
   Both failed on quota, so this shows escalation, not that the finding requires a two-file fix.
+- [Live D2 attempt 2](evidence/d2-astra-2.txt): Tirion bypassed the helper by reading the file and
+  counting newlines in `src/routes/lines.js` alone. BASE and BRANCH passed 15/15 and the guard
+  accepted the change. This case reached `auditing`, not `needs_human`; it does **not** prove D2.
 - [Crash and resume tests](evidence/resume-tests.txt): `node --test test/remediation.test.ts`
   uses a stand-in for Tirion and real process kills. This is not a live model run.
-- [evidence/e10-real-fix.txt](evidence/e10-real-fix.txt): real Tirion fix of `src/routes/greet.js`.
-  Pending model quota; no green sandbox result claimed.
+- [Live E10 run](evidence/e10-astra.txt) and [target diff](evidence/e10-astra.diff): Tirion with
+  GPT-6.3 Astra replaced the shell call in `src/routes/greet.js` with JavaScript. The isolated
+  Docker runs passed 15/15 on both BASE and BRANCH. Guard rails passed. `auditing` means ready
+  for Sonar verification, not a closed finding. The target commit is local only.
+- [Live D2 attempt 1](evidence/d2-astra-1.txt): Tirion exited incomplete (code 1); the workflow
+  discarded the branch. The exit alone does not establish why the fix was incomplete.
 - [evidence/d9-sandbox.txt](evidence/d9-sandbox.txt): sandbox isolation (no network, timeout kill,
   host repo untouched).
 - Run logs: [runs/](runs/).

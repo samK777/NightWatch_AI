@@ -1,0 +1,19 @@
+diff --git a/src/routes/greet.js b/src/routes/greet.js
+index 11a3bf8..db7d2bb 100644
+--- a/src/routes/greet.js
++++ b/src/routes/greet.js
+@@ -1,13 +1,8 @@
+-import { exec } from "node:child_process";
+ import { Router } from "express";
+ 
+ export const greetRouter = Router();
+ 
+-// Says hello through the system's echo command.
+ greetRouter.get("/", (req, res) => {
+   const name = String(req.query.name ?? "world");
+-  exec("echo Hello " + name, (err, stdout) => {
+-    if (err) return res.status(500).json({ error: "greeting failed" });
+-    res.json({ message: stdout.trim() });
+-  });
++  res.json({ message: `Hello ${name}`.replace(/[ \t]+/g, " ").trim() });
+ });
