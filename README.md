@@ -53,10 +53,13 @@ proof-of-concept code. The Validator's "exploitability" check is static evidence
   BRANCH check gives FAIL, and the branch is discarded.
 - [evidence/d5.txt](evidence/d5.txt): a stand-in fix edits `test/greet.test.js`. The guard rails reject
   it, and the branch is discarded.
-- [evidence/d2.txt](evidence/d2.txt): real Tirion on the two-file finding. Attempt 1 stopped with a
-  Tirion provider error ("This Claude plan is unavailable"), so attempt 2 has not been run yet.
+- [Initial D2 run](evidence/d2.txt): Tirion could not access its signed-in provider. After the login
+  environment fix, [two attempts](evidence/d2-quota.txt) reached `discarded` then `needs_human`.
+  Both failed on quota, so this shows escalation, not that the finding requires a two-file fix.
+- [Crash and resume tests](evidence/resume-tests.txt): `node --test test/remediation.test.ts`
+  uses a stand-in for Tirion and real process kills. This is not a live model run.
 - [evidence/e10-real-fix.txt](evidence/e10-real-fix.txt): real Tirion fix of `src/routes/greet.js`.
-  Not run yet, for the same provider error.
+  Pending model quota; no green sandbox result claimed.
 - [evidence/d9-sandbox.txt](evidence/d9-sandbox.txt): sandbox isolation (no network, timeout kill,
   host repo untouched).
 - Run logs: [runs/](runs/).

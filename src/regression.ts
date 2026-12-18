@@ -13,7 +13,7 @@ export interface TestRun {
   status: "completed" | "timeout" | "error";
   exitCode: number | null;
   durationMs: number;
-  /** Per-test outcomes from a JUnit report, keyed "classname::name"; null when no report was produced. */
+  /** Per-test outcomes from a JUnit report, keyed "[file::]classname::name"; null when no report was produced. */
   tests: Map<string, TestOutcome> | null;
   /** Last part of the output, for the log and the PR body. */
   outputTail: string;
@@ -42,16 +42,26 @@ function attr(attrs: string, name: string): string {
 }
 
 /** Parses JUnit XML (jest-junit, pytest --junitxml, node --test-reporter=junit, mocha-junit-reporter). */
-export function parseJUnit(xml: string): Map<string, TestOutcome> {
+export function parseJUnit(xml: string, duplicates: "worst" | "by-order" = "worst"): Map<string, TestOutcome> {
   const tests = new Map<string, TestOutcome>();
+  const occurrences = new Map<string, number>();
   const re = /<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g;
   for (const m of xml.matchAll(re)) {
     const attrs = m[1];
     const body = m[3] ?? "";
-    const key = `${attr(attrs, "classname")}::${attr(attrs, "name")}`;
+    const file = attr(attrs, "file");
+    const key = `${file ? `${file}::` : ""}${attr(attrs, "classname")}::${attr(attrs, "name")}`;
     let outcome: TestOutcome = "passed";
     if (/<(failure|error)\b/.test(body)) outcome = "failed";
     else if (/<skipped\b/.test(body)) outcome = "skipped";
+    // Node 22 can omit file entirely. Match repeated titles by report order in the sandbox.
+    // NUL cannot occur in XML, so a literal test title cannot collide with this suffix.
+    if (duplicates === "by-order") {
+      const n = (occurrences.get(key) ?? 0) + 1;
+      occurrences.set(key, n);
+      tests.set(n === 1 ? key : `${key}\0${n}`, outcome);
+      continue;
+    }
     const prev = tests.get(key);
     // Duplicate names: keep the worst outcome so a failure is never hidden.
     if (!prev || outcome === "failed" || (outcome === "skipped" && prev === "passed")) tests.set(key, outcome);

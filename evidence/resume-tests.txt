@@ -1,0 +1,22 @@
+run log write failed: docker daemon not running
+✔ the workflow is input -> validate -> fix -> test -> guard -> final (4.819459ms)
+✔ a clean run hands the Auditor {finding_id, status, branch, commit, regression, guard, results} (361.590042ms)
+✔ C1 a checkpoint is written through after every step, and no temp file is left (321.589375ms)
+✔ validator low_risk_skip -> skipped; later steps pass through without doing work (263.207542ms)
+✔ validator needs_human stops the run at needs_human (257.072667ms)
+✔ C7 a failed fix is discarded on the 1st attempt and needs a human on the 2nd (573.946167ms)
+✔ regression FAIL discards the branch: status discarded with the reason (299.853041ms)
+✔ a guard-rail reject discards the branch: status discarded (318.432709ms)
+✔ D11 a dependency that throws gives a failed result, never a throw (1185.653458ms)
+✔ resume with nothing saved starts fresh from options.finding, or reports why it cannot (397.254333ms)
+✔ resumeStep names the first working step a checkpoint has not finished (0.587291ms)
+✔ C1 killed during the fix, the resume skips validate, re-runs the fix on a clean branch and finishes (3354.417ms)
+✔ C1 a second kill during the resumed fix, then a resume: restarts === 2 (4107.169666ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 13388.991333

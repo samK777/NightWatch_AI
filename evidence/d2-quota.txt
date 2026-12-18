@@ -1,0 +1,104 @@
+$ node scripts/e2e.ts --finding lines --fixer tirion --attempts 0 --run-id e2e-d2-r2
+# finding e2e-lines-s2076 (javascript:S2076 in src/routes/lines.js, hand-built, not from Sonar); fixer: tirion (real)
+{
+  "finding_id": "e2e-lines-s2076",
+  "status": "discarded",
+  "branch": null,
+  "commit": null,
+  "regression": null,
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-18T18:00:36.000Z",
+      "run_id": "e2e-d2-r2",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/lines.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T18:00:41.011Z",
+      "run_id": "e2e-d2-r2",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "fail",
+      "next_status": "discarded",
+      "reason": "quota exhausted; resets in 4h 19m (2026-12-19 03:50)",
+      "tokens_in": 19116,
+      "tokens_out": 144,
+      "cost": 0.1558,
+      "duration_ms": 4962,
+      "evidence": [
+        "tirion session sess_568edb485cc9010d"
+      ]
+    }
+  ],
+  "error": null,
+  "attempts": 1,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_de0d4197-5608-4fe0-9555-286abf07c8bb"
+}
+exit=0
+$ node scripts/e2e.ts --finding lines --fixer tirion --attempts 1 --run-id e2e-d2-r2
+# finding e2e-lines-s2076 (javascript:S2076 in src/routes/lines.js, hand-built, not from Sonar); fixer: tirion (real)
+{
+  "finding_id": "e2e-lines-s2076",
+  "status": "needs_human",
+  "branch": null,
+  "commit": null,
+  "regression": null,
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-18T18:00:41.877Z",
+      "run_id": "e2e-d2-r2",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 2,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/lines.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T18:00:44.770Z",
+      "run_id": "e2e-d2-r2",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "fail",
+      "next_status": "needs_human",
+      "reason": "quota exhausted; resets in 4h 19m (2026-12-19 03:50)",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 2838,
+      "evidence": [
+        "tirion session sess_1963e693977464ba"
+      ]
+    }
+  ],
+  "error": null,
+  "attempts": 2,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_7f1fc56d-6791-44f2-a780-a11d6fb6368f"
+}
+exit=0

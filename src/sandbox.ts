@@ -144,7 +144,7 @@ export async function runTestsInSandbox(repoDir: string, ref: string, cfg: Sandb
     let tests: TestRun["tests"] = null;
     if (cfg.junitPath) {
       const report = copyOut(docker, name, cfg.junitPath);
-      if (report !== null) tests = parseJUnit(report);
+      if (report !== null) tests = parseJUnit(report, "by-order");
     }
     return { status: "completed", exitCode: r.code, durationMs, tests, outputTail: tail(r.output) };
   } finally {
