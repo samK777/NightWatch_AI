@@ -17,6 +17,7 @@ node scripts/morning-report.ts --run-id my-run [--state .e2e/state] [--runs runs
 ```
 
 It writes `reports/<run_id>.md` and `reports/<run_id>.json` (`--out` defaults to `NIGHTWATCH_REPORTS_DIR`).
+Run it from the project root: `--state`, `--runs` and `--out` must be folders inside it, anything else is refused.
 Sections: Summary, PRs ready for review, Rejected fixes, Needs a human, Skipped, Unfinished, SonarQube
 re-analysis and Run health (resumes, restarts, and actions, tokens, cost and time per agent).
 

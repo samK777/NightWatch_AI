@@ -143,7 +143,7 @@ export function buildReport(opts: BuildReportOptions): MorningReport {
     a.cost += num(e.cost);
     a.duration_ms += num(e.duration_ms);
   }
-  const times = entries.map((e) => e.ts).sort();
+  const times = entries.map((e) => e.ts).sort((a, b) => a.localeCompare(b));
   return {
     run_id: opts.runId,
     generated_at: (opts.now ?? (() => new Date()))().toISOString(),
@@ -220,7 +220,7 @@ export function renderMarkdown(r: MorningReport, env: NodeJS.ProcessEnv = proces
   out.push("## Run health", "", `- Resumes after a crash or restart: ${r.resumes}`, `- Restarts recorded on findings: ${r.findings.reduce((n, f) => n + f.restarts, 0)}`);
   if (r.unreadable_log_lines > 0) out.push(`- Unreadable run-log lines: ${r.unreadable_log_lines}`);
   out.push("", "| Agent | Actions | Tokens in | Tokens out | Cost | Time |", "|---|---|---|---|---|---|");
-  for (const [name, a] of Object.entries(r.agents).sort()) {
+  for (const [name, a] of Object.entries(r.agents).sort(([x], [y]) => x.localeCompare(y))) {
     out.push(`| ${cell(name)} | ${a.actions} | ${a.tokens_in} | ${a.tokens_out} | ${a.cost.toFixed(4)} | ${minutes(a.duration_ms)} |`);
   }
   out.push("");
