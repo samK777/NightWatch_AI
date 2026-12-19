@@ -51,5 +51,24 @@ It returns `SonarEvidence`; `sonarFailures(evidence)` in `src/audit/sonar.ts` li
 Any scanner, API or timeout problem throws `SonarError` with a `kind` (`not_configured`, `scan_failed`,
 `task_failed`, `timeout`, `api`). Step 3 (the Auditor) turns these into pass or reject.
 
+## Step 3 (Security & Quality Auditor)
+
+`runAudit({ run_id, finding, handoff, attempts }, { stateDir, repoDir, config })` in `src/audit/auditor.ts`
+returns `{ decision, result, state }` for one finding:
+
+| Verdict | When | Effect |
+|---|---|---|
+| `pass` | Handoff ready and SonarQube confirms the fix (issue gone, no new security issues, gate `OK`) | Status stays `auditing`; ready for the PR step |
+| `reject` | Handoff not ready (`checkReadyForAudit`), SonarQube still flags it, adds an issue or fails the gate, or the branch moved after testing | `applyFailure`: branch and worktree discarded, `discarded` (Omega retries with the reason in `last_error`), `needs_human` on the 2nd failure |
+| `blocked` | The audit itself could not run: Sonar not configured, scanner or analysis failure, API error or timeout after one retry | `needs_human`, branch kept, no attempt used |
+
+Regression results come from the handoff (Docker BASE vs BRANCH already ran) and are not re-run. Each decision
+is a `ResultRecord` from `auditor(sonarqube)` (step `1 of 2`) and one line in `runs/<run_id>.jsonl` and
+`runs/night-shift.log`. The state goes to the same `<finding>.state.json` the Remediation workflow uses.
+
+Crash safety: the decision is saved to `<stateDir>/<finding>.audit.json` before any effect. A rerun for the same
+run and commit reuses it, so SonarQube is not asked twice and a failure is not counted twice. A new commit for
+the finding (after a retry) is audited afresh.
+
 Not yet checked against a live SonarCloud project: branch analysis must be available on the project's plan,
 and the first scanner run downloads the scanner engine into `~/.sonar`.

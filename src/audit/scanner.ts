@@ -192,7 +192,7 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
   const missing = missingForLiveSonar(cfg);
   if (missing.length > 0) throw new SonarError("not_configured", `live SonarQube is not configured (missing ${missing.join(", ")})`);
   const expected = fixBranchName(input.finding.key);
-  if (input.branch !== expected) throw new SonarError("scan_failed", `branch '${input.branch}' is not '${expected}'`);
+  if (input.branch !== expected) throw new SonarError("integrity", `branch '${input.branch}' is not '${expected}'`);
 
   const git = deps.git ?? defaultRunGit;
   const run = deps.run ?? defaultRunCommand;
@@ -202,10 +202,10 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
   try {
     tip = git(input.repoDir, ["rev-parse", "--verify", `refs/heads/${input.branch}^{commit}`]).trim();
   } catch (e) {
-    throw new SonarError("scan_failed", `cannot read ${input.branch}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new SonarError("integrity", `cannot read ${input.branch}: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!tip.toLowerCase().startsWith(input.commit.toLowerCase())) {
-    throw new SonarError("scan_failed", `${input.branch} moved to ${tip.slice(0, 12)} after commit ${input.commit.slice(0, 12)} was tested`);
+    throw new SonarError("integrity", `${input.branch} moved to ${tip.slice(0, 12)} after commit ${input.commit.slice(0, 12)} was tested`);
   }
 
   const tmp = mkdtempSync(join(deps.tmpRoot ?? tmpdir(), "nw-sonar-"));
