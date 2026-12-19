@@ -5,9 +5,9 @@ index 11a3bf8..db7d2bb 100644
 @@ -1,13 +1,8 @@
 -import { exec } from "node:child_process";
  import { Router } from "express";
- 
+
  export const greetRouter = Router();
- 
+
 -// Says hello through the system's echo command.
  greetRouter.get("/", (req, res) => {
    const name = String(req.query.name ?? "world");
