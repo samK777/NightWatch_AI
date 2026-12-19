@@ -70,5 +70,27 @@ Crash safety: the decision is saved to `<stateDir>/<finding>.audit.json` before 
 run and commit reuses it, so SonarQube is not asked twice and a failure is not counted twice. A new commit for
 the finding (after a retry) is audited afresh.
 
+## Step 4 (GitHub PR creation)
+
+`runPr({ run_id, finding, handoff, decision }, { stateDir, repoDir, config })` in `src/audit/pr.ts` runs only
+after an Auditor `pass` (anything else throws `PrError`). PRs go to the repository being scanned
+(`GITHUB_REPO`), never to NightWatch_AI.
+
+| Mode | When | What happens |
+|---|---|---|
+| `draft_pr` | `GITHUB_TOKEN` and `GITHUB_REPO` set | Pushes only `fix/<id>` (never forced, checked by `checkGitCommand`), reuses an open PR for that head or opens a **draft** PR, adds labels `nightwatch`, `security`, `severity:<level>` |
+| `local_proposal` | Token or repo missing | Writes `<NIGHTWATCH_PROPOSALS_DIR>/<run>/<finding>.md` (with the `git push` / `gh pr create --draft` commands), `.body.md` and `.json` |
+
+The PR body lists the finding (rule, CWE, file, lines) and each check: Validator reachability, Tirion's fix,
+Docker BASE vs BRANCH, guard rails and SonarQube re-analysis with its dashboard link. Secrets are redacted.
+Both modes end at `pr_opened` (`pr_url` is the PR URL, or null for a local proposal). NightWatch never merges.
+
+The token reaches `git push` as an HTTP auth header through `GIT_CONFIG_*` variables, never on the command line
+or in the remote URL. A refused push, a GitHub API error or a branch that moved after the audit gives
+`needs_human` with the branch kept and no attempt used. A label failure is only noted.
+
+Crash safety: the delivered PR is saved to `<stateDir>/<finding>.pr.json` before the state and log change, and a
+rerun reuses it. If a crash happened before that file was written, the open-PR lookup prevents a duplicate.
+
 Not yet checked against a live SonarCloud project: branch analysis must be available on the project's plan,
 and the first scanner run downloads the scanner engine into `~/.sonar`.
