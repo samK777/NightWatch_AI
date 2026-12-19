@@ -26,3 +26,30 @@ Variables already set in the shell win over `.env`.
 | `test/audit/fake-http.ts` | Scripted `fetch` stand-in so tests never reach SonarQube or GitHub. |
 
 Run: `node --test "test/audit/*.test.ts"` and `npm run typecheck`.
+
+## Step 2 (SonarQube re-analysis and quality gate)
+
+`reanalyze({ repoDir, finding, branch, commit }, config)` in `src/audit/scanner.ts`:
+
+1. Refuses unless the branch is `fix/<finding key>` and still points at the tested commit.
+2. Checks that commit out into a throwaway detached worktree (removed afterwards, even on failure).
+3. Runs `sonar-scanner-npm` there with `sonar.branch.name=fix/<id>`. The token goes only through the
+   scanner's environment (`SONAR_TOKEN`), never the command line; `GITHUB_TOKEN` is removed.
+4. Reads `report-task.txt` and polls `api/ce/task` until SonarQube has processed the analysis.
+5. Compares the branch with the main branch (`api/issues/search` for open vulnerabilities,
+   `api/hotspots/search` for hotspots still `TO_REVIEW`) and reads `api/qualitygates/project_status`.
+
+It returns `SonarEvidence`; `sonarFailures(evidence)` in `src/audit/sonar.ts` lists why it fails the audit
+(empty when SonarQube confirms the fix):
+
+- **Original issue still present.** Issue keys differ between branches, so matching uses rule + file. If
+  main reports that rule in that file, the fix counts only if the branch reports fewer. If main never
+  reported it (a hand-built finding), a branch issue within 10 lines of the flagged range counts as it.
+- **New security issues.** Branch vulnerabilities or hotspots with no counterpart on main.
+- **Quality gate** not `OK` (including no gate result).
+
+Any scanner, API or timeout problem throws `SonarError` with a `kind` (`not_configured`, `scan_failed`,
+`task_failed`, `timeout`, `api`). Step 3 (the Auditor) turns these into pass or reject.
+
+Not yet checked against a live SonarCloud project: branch analysis must be available on the project's plan,
+and the first scanner run downloads the scanner engine into `~/.sonar`.
