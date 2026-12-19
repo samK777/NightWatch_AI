@@ -1,0 +1,158 @@
+STAND-IN fixer, not Tirion; real Docker regression test. BASE 82089815700c6ae9411df435e145e0b380f0d10d
+Log: runs/standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2.jsonl
+# finding e2e-greet-s2076 (javascript:S2076 in src/routes/greet.js, hand-built, not from Sonar); fixer: standin-break-test (STAND-IN fixer, not Tirion)
+{
+  "finding_id": "e2e-greet-s2076",
+  "status": "discarded",
+  "branch": null,
+  "commit": null,
+  "regression": {
+    "verdict": "FAIL",
+    "reasons": [
+      "'test::greets the given name' passed on BASE and failed on BRANCH",
+      "'test::greets the world by default' passed on BASE and failed on BRANCH"
+    ],
+    "summary": "FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH | BASE 15 passed, BRANCH 13 passed"
+  },
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-19T05:44:03.204Z",
+      "run_id": "standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 4,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-19T05:44:03.512Z",
+      "run_id": "standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "ok",
+      "next_status": "testing",
+      "reason": "tirion patched src/routes/greet.js: STAND-IN (not Tirion): changed the greeting text in src/routes/greet.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 252,
+      "evidence": [
+        "branch fix/e2e-greet-s2076 at a9087609f114",
+        "files: src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-19T05:44:07.663Z",
+      "run_id": "standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "sandbox",
+      "step": "3 of 4",
+      "outcome": "fail",
+      "next_status": "discarded",
+      "reason": "regression FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH",
+      "evidence": [
+        "'test::greets the given name' passed on BASE and failed on BRANCH",
+        "'test::greets the world by default' passed on BASE and failed on BRANCH",
+        "branch fix/e2e-greet-s2076 discarded"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 4050
+    }
+  ],
+  "error": null,
+  "attempts": 1,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_4fbf415f-0d11-4b42-883b-8c3cad072284"
+}
+Verified attempt 1: discarded; no fix branch or worktree left
+# finding e2e-greet-s2076 (javascript:S2076 in src/routes/greet.js, hand-built, not from Sonar); fixer: standin-break-test (STAND-IN fixer, not Tirion)
+{
+  "finding_id": "e2e-greet-s2076",
+  "status": "needs_human",
+  "branch": null,
+  "commit": null,
+  "regression": {
+    "verdict": "FAIL",
+    "reasons": [
+      "'test::greets the given name' passed on BASE and failed on BRANCH",
+      "'test::greets the world by default' passed on BASE and failed on BRANCH"
+    ],
+    "summary": "FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH | BASE 15 passed, BRANCH 13 passed"
+  },
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-19T05:44:09.330Z",
+      "run_id": "standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-19T05:44:09.566Z",
+      "run_id": "standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "ok",
+      "next_status": "testing",
+      "reason": "tirion patched src/routes/greet.js: STAND-IN (not Tirion): changed the greeting text in src/routes/greet.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 174,
+      "evidence": [
+        "branch fix/e2e-greet-s2076 at 9c6e17491dc8",
+        "files: src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-19T05:44:13.714Z",
+      "run_id": "standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "sandbox",
+      "step": "3 of 4",
+      "outcome": "fail",
+      "next_status": "needs_human",
+      "reason": "regression FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH",
+      "evidence": [
+        "'test::greets the given name' passed on BASE and failed on BRANCH",
+        "'test::greets the world by default' passed on BASE and failed on BRANCH",
+        "branch fix/e2e-greet-s2076 discarded"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 4090
+    }
+  ],
+  "error": null,
+  "attempts": 2,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_2282b1f0-88b4-4d80-9f37-e77ccf5af19a"
+}
+Verified attempt 2: needs_human; no fix branch or worktree left

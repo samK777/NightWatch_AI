@@ -1,0 +1,116 @@
+
+> nightwatch-ai@0.1.0 pretest:coverage
+> node -e "require('node:fs').mkdirSync('coverage',{recursive:true})"
+
+
+> nightwatch-ai@0.1.0 test:coverage
+> node --test --experimental-test-coverage --test-coverage-include="src/**" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info "test/**/*.test.ts"
+
+✔ parseFindingRecord accepts a full record and keeps optional fields (2.487916ms)
+✔ parseFindingRecord accepts a hotspot without optional fields (4.078917ms)
+✔ parseFindingRecord rejects bad input with the field named (0.825416ms)
+✔ parseResultRecord accepts a valid record (0.672417ms)
+✔ parseResultRecord rejects bad input with the field named (2.092417ms)
+✔ terminal and in-flight statuses are disjoint and cover the right states (0.153ms)
+✔ fixBranchName makes fix/<finding-id> safe for git (0.208667ms)
+✔ newFindingState starts queued with zero attempts and UTC timestamps (1.290458ms)
+✔ C7: first failure discards and stays retryable; second failure needs a human (0.285125ms)
+✔ the prompt names the finding and the hard rules (0.830417ms)
+✔ tirion args follow the documented headless flags (0.757958ms)
+✔ parseTirionResult reads outcome, session, tokens and cost, and never throws (0.401209ms)
+✔ E6 a successful fix runs tirion as an Omega worker, commits one line on fix/<id>, logs tokens and cost (346.439542ms)
+✔ the parent's secrets do not reach tirion unless named in secretEnv (700.783292ms)
+✔ a rerun after a crash starts from a CLEAN branch: partial commits and files are gone (693.474ms)
+✔ C7 a tirion failure discards the branch; the 2nd failure needs a human (434.48975ms)
+✔ no change from tirion is a failure with tirion's own reason (290.085792ms)
+✔ exit 75 (provider connection lost) is retried with backoff, then gives up (842.776875ms)
+✔ unreadable output, a hang, a missing binary and a bad base ref all fail cleanly (31707.957166ms)
+✔ discardBranch removes the worktree and branch even when the folder is already gone (87.225417ms)
+✔ a fix that only edits the flagged file passes (2.387666ms)
+✔ C5 rejects a test edit, a test addition and a renamed test (0.719667ms)
+✔ C5 rejects a test deletion (0.0765ms)
+✔ C5 rejects an added skip or xfail anywhere (0.576167ms)
+✔ C5 rejects every suppression comment (0.124834ms)
+✔ C5 rejects an unrelated file and the flagged file's deletion (0.122625ms)
+✔ C5 manifests are allowed only for a version-bump fix (0.076917ms)
+✔ C5 rejects a quality gate, exclusion or analysis config change (0.087208ms)
+✔ C5 push to main, force-push and merge are rejected; a fix branch push is allowed (0.3555ms)
+✔ isTestPath recognises common layouts (0.083666ms)
+✔ parseNameStatus and parseAddedLines read git output (0.204333ms)
+✔ collectDiff reads a real branch diff, and a test edit on it is rejected (249.554333ms)
+✔ Node 22 reports with no file attribute retain both occurrences in sandbox order (2.028875ms)
+✔ a pre-existing failure cannot mask a regression with the same title in another file (1.000875ms)
+✔ C6 a test that passes on BASE and fails on BRANCH => FAIL (15.063333ms)
+✔ C6 failing before and after => no block (0.163833ms)
+✔ C6 a timeout on either side => FAIL (0.112708ms)
+✔ a sandbox error => FAIL with the error named (0.086625ms)
+✔ a test that disappears or becomes skipped on BRANCH => FAIL (0.159ms)
+✔ a new failing test on BRANCH => FAIL; a new passing one is fine (0.068875ms)
+✔ without a JUnit report the exit codes are compared (1.021458ms)
+✔ parseJUnit reads jest, pytest and node reporters, keeping the worst duplicate (0.582709ms)
+run log write failed: docker daemon not running
+✔ the workflow is input -> validate -> fix -> test -> guard -> final (4.061959ms)
+✔ a clean run hands the Auditor {finding_id, status, branch, commit, regression, guard, results} (333.43625ms)
+✔ C1 a checkpoint is written through after every step, and no temp file is left (319.984084ms)
+✔ validator low_risk_skip -> skipped; later steps pass through without doing work (253.678167ms)
+✔ validator needs_human stops the run at needs_human (252.073333ms)
+✔ C7 a failed fix is discarded on the 1st attempt and needs a human on the 2nd (544.793625ms)
+✔ regression FAIL discards the branch: status discarded with the reason (293.900875ms)
+✔ a guard-rail reject discards the branch: status discarded (309.140792ms)
+✔ D11 a dependency that throws gives a failed result, never a throw (1291.617416ms)
+✔ resume with nothing saved starts fresh from options.finding, or reports why it cannot (352.061375ms)
+✔ resumeStep names the first working step a checkpoint has not finished (0.195125ms)
+✔ C1 killed during the fix, the resume skips validate, re-runs the fix on a clean branch and finishes (1581.580042ms)
+✔ C1 a second kill during the resumed fix, then a resume: restarts === 2 (2573.986042ms)
+✔ C2 two writers on one run append; earlier lines stay intact and every line has all 11 fields (59.463459ms)
+✔ C2 the files are only appended: an existing log from an earlier run is kept (14.1515ms)
+✔ C2 secrets are redacted before they are written: env values and token patterns (11.391125ms)
+✔ redact() and secretValues() work on their own (0.157875ms)
+fatal: not a valid object name: no-such-ref
+✔ buildDockerArgs sets no network, caps, no privileges, no host mounts and no pulls (0.909417ms)
+✔ gitArchive holds the ref's tracked files only (97.787ms)
+✔ a bad ref or a missing docker binary comes back as an error, never a throw (98.174166ms)
+✔ D9 no network: the container sees only the loopback interface (494.463417ms)
+✔ D9 killed at the timeout, and the container is gone (3247.972708ms)
+✔ D9 host repo untouched even when the tests wipe the working copy (483.92075ms)
+✔ exit codes and the JUnit report come back from the container (969.613042ms)
+✔ a missing image is a sandbox error, not a test failure (97.479833ms)
+✔ C4 reachable: a finding on an imported file is confirmed with the import chain (15.48475ms)
+✔ C4 reachable: a referenced non-exported function is confirmed, top-level code too (11.55725ms)
+✔ C4 test-only, example and vendored code are low_risk_skip (3.982583ms)
+✔ C4 dead code: an unreferenced, unexported function is low_risk_skip (2.826458ms)
+✔ C4 dead code: an exported function is never called dead (5.620458ms)
+✔ C4 needs_human: unreachable file, missing file, unsupported language, stale lines, no entry points (3.685ms)
+✔ entry points come from config first, then package.json main and bin (11.666334ms)
+✔ import parsing covers import, re-export, require and dynamic import, and ignores comments (0.907417ms)
+✔ resolution handles extensions, index files, .js->.ts and refuses paths outside the repo (6.523ms)
+✔ the import walk survives cycles and reports chains (4.267333ms)
+✔ stripSource keeps line structure and blanks strings only when asked (0.144625ms)
+✔ enclosingFunction finds the innermost function around the lines (1.010125ms)
+✔ runValidator wraps each verdict as a valid ResultRecord for the handoff (5.94325ms)
+✔ runValidator turns an unexpected error into needs_human instead of crashing the loop (1.42225ms)
+ℹ tests 81
+ℹ suites 0
+ℹ pass 81
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 36990.320584
+ℹ start of coverage report
+ℹ --------------------------------------------------------------------------------------------------------
+ℹ file            | line % | branch % | funcs % | uncovered lines
+ℹ --------------------------------------------------------------------------------------------------------
+ℹ src             |        |          |         |
+ℹ  contracts.ts   | 100.00 |   100.00 |  100.00 |
+ℹ  fixer.ts       |  95.97 |    85.56 |   93.75 | 191-192 206-208 284-285 304-306 320-321 333-334
+ℹ  guardrails.ts  | 100.00 |   100.00 |  100.00 |
+ℹ  regression.ts  | 100.00 |   100.00 |  100.00 |
+ℹ  remediation.ts |  96.20 |    78.52 |   88.89 | 221-222 230-231 294-299 306-307 611-621 652-653 708-709
+ℹ  runlog.ts      | 100.00 |    96.15 |  100.00 |
+ℹ  sandbox.ts     |  98.97 |    92.86 |   94.12 | 181-182
+ℹ  validator.ts   | 100.00 |    98.68 |  100.00 |
+ℹ --------------------------------------------------------------------------------------------------------
+ℹ all files       |  98.19 |    92.37 |   95.06 |
+ℹ --------------------------------------------------------------------------------------------------------
+ℹ end of coverage report

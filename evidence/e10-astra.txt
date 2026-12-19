@@ -1,0 +1,93 @@
+# finding e2e-greet-s2076 (javascript:S2076 in src/routes/greet.js, hand-built, not from Sonar); fixer: tirion (real)
+{
+  "finding_id": "e2e-greet-s2076",
+  "status": "auditing",
+  "branch": "fix/e2e-greet-s2076",
+  "commit": "13712b5d7b1a48c425402a11855cf5d11e97ed6a",
+  "regression": {
+    "verdict": "PASS",
+    "reasons": [],
+    "summary": "PASS | BASE 15 passed, BRANCH 15 passed"
+  },
+  "guard": {
+    "ok": true,
+    "violations": []
+  },
+  "results": [
+    {
+      "ts": "2026-12-18T19:29:21.211Z",
+      "run_id": "e10-astra",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 3,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T19:29:45.695Z",
+      "run_id": "e10-astra",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "ok",
+      "next_status": "testing",
+      "reason": "tirion patched src/routes/greet.js: Replaced shell execution with direct JavaScript greeting construction to prevent command injection (S2076); syntax passed, but tests require missing Express.",
+      "tokens_in": 48611,
+      "tokens_out": 507,
+      "cost": 0.126796,
+      "duration_ms": 24432,
+      "evidence": [
+        "tirion session sess_8483bffc18e6d8bf",
+        "branch fix/e2e-greet-s2076 at 13712b5d7b1a",
+        "files: src/routes/greet.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T19:29:48.494Z",
+      "run_id": "e10-astra",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "sandbox",
+      "step": "3 of 4",
+      "outcome": "ok",
+      "next_status": "auditing",
+      "reason": "PASS | BASE 15 passed, BRANCH 15 passed",
+      "evidence": [
+        "BASE vs BRANCH fix/e2e-greet-s2076"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 2747
+    },
+    {
+      "ts": "2026-12-18T19:29:48.570Z",
+      "run_id": "e10-astra",
+      "finding_id": "e2e-greet-s2076",
+      "agent": "system",
+      "step": "4 of 4",
+      "outcome": "ok",
+      "next_status": "auditing",
+      "reason": "diff passes the guard rails; handed to the Auditor",
+      "evidence": [
+        "branch fix/e2e-greet-s2076 at 13712b5d7b1a"
+      ],
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 18
+    }
+  ],
+  "error": null,
+  "attempts": 0,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_cb585938-94aa-42b0-88c9-f59441d5cee8"
+}

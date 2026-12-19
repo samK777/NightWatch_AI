@@ -1,0 +1,57 @@
+$ npm i -g --prefix /Users/ujjwalkalra14/.local/omega-cli @future-agi/omega@1.5.0
+
+added 3 packages in 2s
+$ omega --version
+1.5.0
+$ omega --help | head -25
+omega — terminal-first agent framework
+
+Getting started:
+  omega setup                            connect a model (guided first-run)
+  omega chat                             start the terminal chat experience
+  omega login <vendor> --api-key         store a model API key (or pass --key <v>)
+  omega auth status                      show configured credentials (no secrets)
+  omega doctor                           diagnose your environment
+
+Build & run agents:
+  omega init [dir]                       scaffold an agent project (spec, workflow, eval)
+  omega export --definition <omega-agent.json> --out <dir> [--json]  export an archive as a runnable project
+  omega run --spec <file> --input "..."  run an agent spec
+  omega validate --spec <file>           validate an agent spec
+  omega dev [--project <dir>]            open local Studio for a project
+  omega agents run "<task>" --model <spec> --workspace <dir>
+                                         run Omega Agents with explicit model/workspace
+  omega subagent run --command <cli> --task "..."
+                                         run one command-line subagent (omega subagent list finds past runs)
+  omega serve --token-file <path>        serve a Studio project in production
+  omega deploy --local-docker            deploy a Studio project (or --control-plane <url> or --region <name>)
+
+More:
+  omega <command> --help                 options for a single command
+  omega help --all                       every public command, grouped
+
+$ omega doctor
+omega doctor — checking your setup
+
+  core
+    ✓ Node.js · Node v24.15.0
+    ✓ update cache · none yet
+    ✓ browser tools · ready: playwright 1.65.1 · /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+  model
+    ▲ AI connection · none connected · fix: omega login
+    ✓ chat default model · no user or project chat config — connect defaults apply
+    ✓ backend vendor · default backend selection
+  mcp
+    ✓ MCP config · no MCP servers configured
+    ✓ MCP commands · no stdio servers
+    ✓ MCP placeholders · no MCP servers configured
+  project
+    ✓ project chat config · none — defaults apply
+    ✓ user config · none — defaults apply
+
+  ▲ 1 warning: AI connection. Next: omega login
+$ omega auth status
+omega auth · store: /Users/ujjwalkalra14/.omega/connect.json
+ToS acknowledged for subscription/OAuth paths: no
+
+  No model providers configured yet. Run `omega setup` or `omega login <vendor> --api-key`.

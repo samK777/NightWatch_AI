@@ -1,0 +1,88 @@
+# D2 evidence: a finding whose safe fix needs two files goes to a human after MAX_ATTEMPTS (2) failed attempts.
+# FIXER IS REAL TIRION (tirion on PATH, headless, through src/fixer.ts as an Omega CommandSubagentRunner worker),
+#   one Tirion run per attempt (transientRetries 0), timeoutMs 600000.
+# FINDING IS HAND-BUILT, NOT FROM SONAR: there is no SonarQube project yet, so e2e-lines-s2076 is built from the
+#   target README's "Known findings" table (two-file S2076: src/lib/shell.js + src/routes/lines.js; flagged file
+#   src/routes/lines.js; scripts/e2e.ts FINDINGS.lines).
+# Target: https://github.com/ujj14kal/nightwatch-target main=8208981, cloned to .e2e/target.
+# Sandbox: real Docker (Colima), image nightwatch-target-deps, --network none, 2 CPUs, 2g memory, npm test + junit.xml.
+# Attempt 1 runs with --attempts 0, attempt 2 with --attempts 1, both under run id e2e-d2.
+# Below: the real commands and their unedited output.
+# date: 2026-12-18T17:57:01Z  tirion: tirion 0.5.0.983+a793bae22837  docker: 29.5.2 linux/arm64  target: 8208981
+## attempt 1
+$ node scripts/e2e.ts --finding lines --fixer tirion --attempts 0 --run-id e2e-d2 --timeout-ms 600000
+# finding e2e-lines-s2076 (javascript:S2076 in src/routes/lines.js, hand-built, not from Sonar); fixer: tirion (real)
+{
+  "finding_id": "e2e-lines-s2076",
+  "status": "discarded",
+  "branch": null,
+  "commit": null,
+  "regression": null,
+  "guard": null,
+  "results": [
+    {
+      "ts": "2026-12-18T17:57:02.996Z",
+      "run_id": "e2e-d2",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "validator",
+      "step": "1 of 4",
+      "outcome": "ok",
+      "next_status": "fixing",
+      "reason": "reachable from src/server.js",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 2,
+      "verdict": "confirmed",
+      "evidence": [
+        "reachable: src/server.js -> src/app.js -> src/routes/lines.js"
+      ]
+    },
+    {
+      "ts": "2026-12-18T17:57:04.470Z",
+      "run_id": "e2e-d2",
+      "finding_id": "e2e-lines-s2076",
+      "agent": "fixer(tirion)",
+      "step": "2 of 4",
+      "outcome": "fail",
+      "next_status": "discarded",
+      "reason": "agent error: This Claude plan is unavailable. Check the session’s provider and try again.",
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost": 0,
+      "duration_ms": 1417,
+      "evidence": [
+        "tirion session sess_5ef80415a9a31eb2"
+      ]
+    }
+  ],
+  "error": null,
+  "attempts": 1,
+  "restarts": 0,
+  "workflowRunId": "workflow_run_f4abe56a-a31e-4720-ab00-1e842833d357"
+}
+# exit: 0
+$ git -C .e2e/target branch --list 'fix/*'
+# exit: 0
+$ cat runs/e2e-d2.jsonl
+{"ts":"2026-12-18T17:57:02.921Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"1 of 4","action":"start","result":"remediation run, attempt 1 of 2","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:02.961Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"1 of 4","action":"checkpoint","result":"after_superstep at superstep 0; done [input]; next [validate]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:02.983Z","run_id":"e2e-d2","agent":"validator","finding_id":"e2e-lines-s2076","step":"1 of 4","action":"start validate","result":"status validating","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:03.006Z","run_id":"e2e-d2","agent":"validator","finding_id":"e2e-lines-s2076","step":"1 of 4","action":"handoff validate","result":"ok -> fixing: reachable from src/server.js","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":2}
+{"ts":"2026-12-18T17:57:03.026Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"2 of 4","action":"checkpoint","result":"after_superstep at superstep 1; done [input, validate]; next [fix]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:03.044Z","run_id":"e2e-d2","agent":"fixer(tirion)","finding_id":"e2e-lines-s2076","step":"2 of 4","action":"start fix","result":"status fixing","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.481Z","run_id":"e2e-d2","agent":"fixer(tirion)","finding_id":"e2e-lines-s2076","step":"2 of 4","action":"handoff fix","result":"fail -> discarded: agent error: This Claude plan is unavailable. Check the session’s provider and try again.","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":1417}
+{"ts":"2026-12-18T17:57:04.502Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"3 of 4","action":"checkpoint","result":"after_superstep at superstep 2; done [input, validate, fix]; next [test]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.521Z","run_id":"e2e-d2","agent":"sandbox","finding_id":"e2e-lines-s2076","step":"3 of 4","action":"pass test","result":"status discarded; nothing to do","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.542Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 3; done [input, validate, fix, test]; next [guard]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.561Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"4 of 4","action":"pass guard","result":"status discarded; nothing to do","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.581Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 4; done [input, validate, fix, test, guard]; next [final]","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.599Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"4 of 4","action":"checkpoint","result":"after_superstep at superstep 5; done [input, validate, fix, test, guard, final]; next []","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.618Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"4 of 4","action":"checkpoint","result":"finished at superstep 5; done [input, validate, fix, test, guard, final]; next []","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+{"ts":"2026-12-18T17:57:04.627Z","run_id":"e2e-d2","agent":"system","finding_id":"e2e-lines-s2076","step":"4 of 4","action":"done","result":"status discarded","tokens_in":0,"tokens_out":0,"cost":0,"duration_ms":0}
+# exit: 0
+# NOTE (added after the run, not command output): attempt 1 stopped inside Tirion with a model/provider error
+#   ("This Claude plan is unavailable"), before any code change, so the branch was discarded with zero tokens
+#   and zero cost. Per the task's rule, the Tirion parts stopped here: attempt 2 (--attempts 1, expected
+#   next_status needs_human) was NOT run, and D2 is NOT yet shown with real Tirion. Rerun both attempts
+#   once Tirion's provider works.

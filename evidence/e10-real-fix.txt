@@ -1,0 +1,7 @@
+# E10 evidence: real Tirion fix of S2076 in src/routes/greet.js (finding e2e-greet-s2076, hand-built, not from Sonar).
+# NOT RUN. Real Tirion failed with a model/provider error on its first run of this session (see evidence/d2.txt,
+#   attempt 1: "agent error: This Claude plan is unavailable. Check the session's provider and try again."), so
+#   the Tirion parts were stopped as the task requires. No sandbox result or diff exists yet.
+# To produce it once Tirion's provider works:
+#   node scripts/e2e.ts --finding greet --fixer tirion --attempts 0 --run-id e2e-e10 --timeout-ms 600000
+#   git -C .e2e/target show fix/e2e-greet-s2076
