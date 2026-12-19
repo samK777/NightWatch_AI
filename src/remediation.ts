@@ -52,6 +52,7 @@ import { checkDiff, collectDiff } from "./guardrails.ts";
 import { compareRuns, summarize } from "./regression.ts";
 import { RunLog } from "./runlog.ts";
 import type { SandboxConfig } from "./sandbox.ts";
+import { resolveAllowedDir, resolveInside, safeStem } from "./paths.ts";
 import { runTestsInSandbox } from "./sandbox.ts";
 import type { ValidatorConfig } from "./validator.ts";
 import { runValidator } from "./validator.ts";
@@ -185,17 +186,20 @@ const toJson = <T>(value: T): JsonObject => JSON.parse(JSON.stringify(value)) as
 // ---------------------------------------------------------------------------------------------
 // Files: atomic JSON writes for the checkpoint and the FindingState mirror.
 
-function fileStem(findingId: string): string {
-  const safe = findingId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "");
-  return safe === "" ? "finding" : safe;
+/**
+ * <stateDir>/<stem><suffix>: the finding id is reduced to a safe stem, stateDir must be under the working
+ * directory or the temp folder, and the result must stay inside stateDir.
+ */
+function stateFile(stateDir: string, findingId: string, suffix: string): string {
+  return resolveInside(resolveAllowedDir(stateDir), `${safeStem(String(findingId), "finding")}${suffix}`);
 }
 
 export function checkpointPath(stateDir: string, findingId: string): string {
-  return join(stateDir, `${fileStem(findingId)}.checkpoint.json`);
+  return stateFile(stateDir, findingId, ".checkpoint.json");
 }
 
 export function statePath(stateDir: string, findingId: string): string {
-  return join(stateDir, `${fileStem(findingId)}.state.json`);
+  return stateFile(stateDir, findingId, ".state.json");
 }
 
 /** Writes JSON to path.tmp, fsyncs it and renames it over path, so a kill mid-write leaves the old file whole. */

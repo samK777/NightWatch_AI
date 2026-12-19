@@ -12,8 +12,8 @@
  *    and "Bearer <token>" patterns.
  */
 import { closeSync, fsyncSync, mkdirSync, openSync, writeSync } from "node:fs";
-import { join } from "node:path";
 import type { AgentName } from "./contracts.ts";
+import { resolveAllowedDir, resolveInside, safeStem } from "./paths.ts";
 
 export interface RunLogEntry {
   /** ISO 8601 UTC. */
@@ -98,6 +98,33 @@ function appendLine(path: string, line: string): void {
 
 const num = (v: number | undefined): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
+const WHITESPACE_CHAR_RE = /\s/;
+
+/**
+ * Replaces every run of whitespace that holds a line break with one space; other whitespace is kept.
+ * A linear scan instead of a backtracking regex.
+ */
+export function oneLine(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (!WHITESPACE_CHAR_RE.test(text[i])) {
+      out += text[i];
+      i++;
+      continue;
+    }
+    let j = i;
+    let breaks = false;
+    while (j < text.length && WHITESPACE_CHAR_RE.test(text[j])) {
+      if (text[j] === "\n") breaks = true;
+      j++;
+    }
+    out += breaks ? " " : text.slice(i, j);
+    i = j;
+  }
+  return out;
+}
+
 /** "HH:MM" in UTC. */
 export function clock(d: Date): string {
   return d.toISOString().slice(11, 16);
@@ -114,10 +141,12 @@ export class RunLog {
     this.runId = options.runId;
     this.#now = options.now ?? (() => new Date());
     this.#env = options.env ?? process.env;
-    mkdirSync(options.dir, { recursive: true });
-    const safe = options.runId.replace(/[^A-Za-z0-9._-]+/g, "-");
-    this.jsonlPath = join(options.dir, `${safe}.jsonl`);
-    this.humanPath = join(options.dir, "night-shift.log");
+    // The folder must be under the working directory or the temp folder, and the run id only names a
+    // file inside it.
+    const dir = resolveAllowedDir(options.dir);
+    mkdirSync(dir, { recursive: true });
+    this.jsonlPath = resolveInside(dir, `${safeStem(options.runId, "run")}.jsonl`);
+    this.humanPath = resolveInside(dir, "night-shift.log");
   }
 
   /**
@@ -142,7 +171,7 @@ export class RunLog {
     };
     appendLine(this.jsonlPath, `${JSON.stringify(entry)}\n`);
     const text = human ?? `${input.action} ${input.finding_id} (step ${input.step}): ${input.result}`;
-    appendLine(this.humanPath, `${clock(now)} ${input.agent} ${r(text).replace(/\s*\n\s*/g, " ")}\n`);
+    appendLine(this.humanPath, `${clock(now)} ${input.agent} ${oneLine(r(text))}\n`);
     return entry;
   }
 }

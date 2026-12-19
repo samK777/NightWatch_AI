@@ -10,6 +10,7 @@
  *  - no push to main, no merge, no force-push.
  */
 import { execFileSync } from "node:child_process";
+import { gitBin, safeEnv } from "./paths.ts";
 
 export type ChangeKind = "A" | "M" | "D" | "R";
 
@@ -38,8 +39,15 @@ export interface GuardResult {
   violations: string[];
 }
 
-const TEST_PATH_RE =
-  /(^|\/)(test|tests|__tests__|__mocks__|__snapshots__|spec|e2e|cypress|fixtures)\/|(^|\/)test_[^/]*\.py$|_test\.(py|go)$|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)conftest\.py$|\.snap$/i;
+/** Each pattern is anchored on its own, so no anchor sits in an ungrouped alternation. */
+const TEST_PATH_RES: readonly RegExp[] = [
+  /(?:^|\/)(?:test|tests|__tests__|__mocks__|__snapshots__|spec|e2e|cypress|fixtures)\//i,
+  /(?:^|\/)test_[^/]*\.py$/i,
+  /_test\.(?:py|go)$/i,
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/i,
+  /(?:^|\/)conftest\.py$/i,
+  /\.snap$/i,
+];
 
 const MANIFESTS = new Set([
   "package.json",
@@ -90,7 +98,7 @@ const SKIP_RES: Array<[RegExp, string]> = [
 ];
 
 export function isTestPath(path: string): boolean {
-  return TEST_PATH_RE.test(path);
+  return TEST_PATH_RES.some((re) => re.test(path));
 }
 
 function basename(path: string): string {
@@ -211,7 +219,7 @@ export function parseAddedLines(patch: string): Map<string, string[]> {
 /** Reads the diff between base and head from a local git checkout. */
 export function collectDiff(repoDir: string, base: string, head: string): DiffInput {
   const git = (...a: string[]) =>
-    execFileSync("git", ["-C", repoDir, ...a], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 60_000 });
+    execFileSync(gitBin(), ["-C", repoDir, ...a], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 60_000, env: safeEnv() });
   return {
     changes: parseNameStatus(git("diff", "--name-status", "-M", `${base}...${head}`)),
     added: parseAddedLines(git("diff", "-U0", "--no-color", "--no-ext-diff", `${base}...${head}`)),
