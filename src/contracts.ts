@@ -237,9 +237,19 @@ export function isInFlight(status: FindingStatus): boolean {
   return IN_FLIGHT_STATUSES.includes(status);
 }
 
+/** s without leading and trailing "-" and "." characters (a linear scan, no backtracking regex). */
+function trimDashesAndDots(s: string): string {
+  const edge = (ch: string) => ch === "-" || ch === ".";
+  let start = 0;
+  let end = s.length;
+  while (start < end && edge(s[start])) start++;
+  while (end > start && edge(s[end - 1])) end--;
+  return s.slice(start, end);
+}
+
 /** Branch name for a finding: fix/<finding-id>, made safe for git refs. */
 export function fixBranchName(findingId: string): string {
-  const safe = findingId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
+  const safe = trimDashesAndDots(findingId.replace(/[^A-Za-z0-9._-]+/g, "-"));
   if (safe === "") throw new ContractError("finding_id", "has no characters usable in a branch name");
   return `fix/${safe}`;
 }

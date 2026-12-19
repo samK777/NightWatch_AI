@@ -62,9 +62,15 @@ export interface SonarEvidence {
   dashboard_url: string | null;
 }
 
-export type AuditVerdict = "pass" | "reject";
+/**
+ * pass: SonarQube confirms the fix; it goes on to the PR step.
+ * reject: the fix is wrong or unverifiable; it goes back to Omega through applyFailure (branch discarded).
+ * blocked: the audit could not run for reasons outside the fix (Sonar not configured, scanner or server
+ * failure); the finding goes to needs_human, keeps its branch and does not use up an attempt.
+ */
+export type AuditVerdict = "pass" | "reject" | "blocked";
 
-/** The Auditor's decision for one finding; a reject goes back to Omega through applyFailure. */
+/** The Auditor's decision for one finding. */
 export interface AuditDecision {
   finding_id: string;
   verdict: AuditVerdict;

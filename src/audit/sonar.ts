@@ -18,7 +18,8 @@ import type { QualityGateCondition, QualityGateStatus, SonarEvidence, SonarIssue
 import { QUALITY_GATE_STATUSES, SONAR_ISSUE_TYPES } from "./types.ts";
 
 export class SonarError extends Error {
-  readonly kind: "not_configured" | "scan_failed" | "task_failed" | "timeout" | "api";
+  /** integrity: the fix branch is not the tested commit (wrong name, missing, or moved after testing). */
+  readonly kind: "not_configured" | "integrity" | "scan_failed" | "task_failed" | "timeout" | "api";
   constructor(kind: SonarError["kind"], message: string) {
     super(message);
     this.name = "SonarError";

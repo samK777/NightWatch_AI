@@ -5,17 +5,19 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { gitBin, safeEnv } from "../src/paths.ts";
 import type { RemediationResult } from "../src/remediation.ts";
 
 const source = resolve(".e2e/target");
 const root = mkdtempSync(join(tmpdir(), "nw-escalation-"));
 const target = join(root, "target");
 const run = `standin-escalation-${randomUUID()}`;
-const git = (...args: string[]) => execFileSync("git", ["-C", target, ...args], { encoding: "utf8", timeout: 30000 }).trim();
+const GIT = gitBin();
+const git = (...args: string[]) => execFileSync(GIT, ["-C", target, ...args], { encoding: "utf8", timeout: 30000, env: safeEnv() }).trim();
 
 try {
   // The real fix branch in the developer's clone must survive this destructive cleanup test.
-  execFileSync("git", ["clone", "--quiet", "--no-local", "--single-branch", "--branch", "main", source, target], { timeout: 30000 });
+  execFileSync(GIT, ["clone", "--quiet", "--no-local", "--single-branch", "--branch", "main", source, target], { timeout: 30000, env: safeEnv() });
   console.log(`STAND-IN fixer, not Tirion; real Docker regression test. BASE ${git("rev-parse", "HEAD")}`);
   console.log(`Log: runs/${run}.jsonl`);
   let previous: string | null = null;

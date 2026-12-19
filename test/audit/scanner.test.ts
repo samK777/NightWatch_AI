@@ -179,7 +179,7 @@ test("reanalyze refuses a branch that moved after testing, before running the sc
   const calls: ScanCall[] = [];
   await assert.rejects(
     reanalyze({ repoDir: repo, finding: FINDING, branch: "fix/F1", commit }, cfg, { fetch: fakeSonar().fetch, run: fakeScanner({}, calls) }),
-    (e: unknown) => e instanceof SonarError && e.kind === "scan_failed" && /moved to/.test(e.message),
+    (e: unknown) => e instanceof SonarError && e.kind === "integrity" && /moved to/.test(e.message),
   );
   assert.equal(calls.length, 0);
 });
@@ -188,7 +188,7 @@ test("reanalyze refuses the wrong branch name and a missing configuration", asyn
   const { repo, commit } = makeRepo();
   await assert.rejects(
     reanalyze({ repoDir: repo, finding: FINDING, branch: "main", commit }, cfg, { run: fakeScanner() }),
-    (e: unknown) => e instanceof SonarError && /is not 'fix\/F1'/.test(e.message),
+    (e: unknown) => e instanceof SonarError && e.kind === "integrity" && /is not 'fix\/F1'/.test(e.message),
   );
   await assert.rejects(
     reanalyze({ repoDir: repo, finding: FINDING, branch: "fix/F1", commit }, loadAuditConfig({ SONAR_PROJECT_KEY: "p" }), { run: fakeScanner() }),
