@@ -10,7 +10,7 @@
  * Findings that did not reach a terminal status are listed as unfinished, never as fixed.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { FindingState, FindingStatus } from "../contracts.ts";
 import { FINDING_STATUSES } from "../contracts.ts";
 import { writeJsonAtomic } from "../remediation.ts";
@@ -99,17 +99,39 @@ export interface BuildReportOptions {
   runsDir?: string;
   runId: string;
   now?: () => Date;
+  /** Every folder the report reads or writes must be inside this one; default the current directory. */
+  root?: string;
+}
+
+export class ReportPathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReportPathError";
+  }
+}
+
+/** Absolute path of `dir`, refused unless it stays inside `root`. */
+export function confineToRoot(root: string, dir: string): string {
+  const base = resolve(root);
+  const abs = resolve(base, dir);
+  if (abs !== base && !abs.startsWith(base + sep)) throw new ReportPathError(`${dir} is outside ${base}`);
+  return abs;
 }
 
 export function buildReport(opts: BuildReportOptions): MorningReport {
+  const root = opts.root ?? process.cwd();
+  const stateDir = confineToRoot(root, opts.stateDir);
+  const runsDir = confineToRoot(root, opts.runsDir ?? "runs");
   const findings: FindingReport[] = [];
-  const files = existsSync(opts.stateDir) ? readdirSync(opts.stateDir).filter((f) => f.endsWith(".state.json")).sort() : [];
+  const files = existsSync(stateDir)
+    ? readdirSync(stateDir).filter((f) => f.endsWith(".state.json")).sort((a, b) => a.localeCompare(b))
+    : [];
   for (const file of files) {
-    const state = readJson<unknown>(join(opts.stateDir, file));
+    const state = readJson<unknown>(join(stateDir, file));
     if (!isState(state) || state.run_id !== opts.runId) continue;
     const stem = file.slice(0, -".state.json".length);
-    const auditRec = readJson<{ run_id?: string; decision?: AuditDecision }>(join(opts.stateDir, `${stem}.audit.json`));
-    const prRec = readJson<PrRecord>(join(opts.stateDir, `${stem}.pr.json`));
+    const auditRec = readJson<{ run_id?: string; decision?: AuditDecision }>(join(stateDir, `${stem}.audit.json`));
+    const prRec = readJson<PrRecord>(join(stateDir, `${stem}.pr.json`));
     const pr = prRec && prRec.run_id === opts.runId && prRec.applied ? prRec : null;
     findings.push({
       finding_id: state.finding_id,
@@ -133,7 +155,7 @@ export function buildReport(opts: BuildReportOptions): MorningReport {
   counts.total = findings.length;
   counts.unfinished = findings.filter((f) => !TERMINAL.includes(f.status)).length;
 
-  const { entries, unreadable } = readRunLog(opts.runsDir ?? "runs", opts.runId);
+  const { entries, unreadable } = readRunLog(runsDir, opts.runId);
   const agents: Record<string, AgentTotals> = {};
   for (const e of entries) {
     const a = (agents[e.agent] ??= { actions: 0, tokens_in: 0, tokens_out: 0, cost: 0, duration_ms: 0 });
@@ -235,10 +257,11 @@ export interface WriteReportOptions extends BuildReportOptions {
 /** Builds the report and writes <reportsDir>/<run_id>.md and .json. */
 export function writeReport(opts: WriteReportOptions): { report: MorningReport; markdownPath: string; jsonPath: string } {
   const report = buildReport(opts);
+  const reportsDir = confineToRoot(opts.root ?? process.cwd(), opts.reportsDir);
   const safe = opts.runId.replace(/[^A-Za-z0-9._-]+/g, "-");
-  mkdirSync(opts.reportsDir, { recursive: true });
-  const markdownPath = join(opts.reportsDir, `${safe}.md`);
-  const jsonPath = join(opts.reportsDir, `${safe}.json`);
+  mkdirSync(reportsDir, { recursive: true });
+  const markdownPath = join(reportsDir, `${safe}.md`);
+  const jsonPath = join(reportsDir, `${safe}.json`);
   writeFileSync(markdownPath, renderMarkdown(report, opts.env));
   writeJsonAtomic(jsonPath, JSON.parse(redact(JSON.stringify(report), opts.env ?? process.env)));
   return { report, markdownPath, jsonPath };

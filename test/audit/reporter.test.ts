@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FindingState, FindingStatus } from "../../src/contracts.ts";
 import { RunLog } from "../../src/runlog.ts";
-import { buildReport, renderMarkdown, writeReport } from "../../src/audit/reporter.ts";
+import { ReportPathError, buildReport, confineToRoot, renderMarkdown, writeReport } from "../../src/audit/reporter.ts";
+
+/** The temp folders these tests use live under the OS temp folder, so that is the allowed root. */
+const ROOT = tmpdir();
 import type { AuditDecision } from "../../src/audit/types.ts";
 
 const dirs: string[] = [];
@@ -73,7 +76,7 @@ function setup(): { stateDir: string; runsDir: string } {
 
 test("the report counts each finding by its recorded status and ignores other runs", () => {
   const { stateDir, runsDir } = setup();
-  const r = buildReport({ stateDir, runsDir, runId: RUN, now: () => new Date("2026-12-19T06:00:00.000Z") });
+  const r = buildReport({ stateDir, runsDir, runId: RUN, root: ROOT, now: () => new Date("2026-12-19T06:00:00.000Z") });
   assert.equal(r.counts.total, 5);
   assert.equal(r.counts.pr_opened, 1);
   assert.equal(r.counts.needs_human, 1);
@@ -88,7 +91,7 @@ test("the report counts each finding by its recorded status and ignores other ru
 
 test("run health totals come from the run log; a torn last line is counted, not fatal", () => {
   const { stateDir, runsDir } = setup();
-  const r = buildReport({ stateDir, runsDir, runId: RUN });
+  const r = buildReport({ stateDir, runsDir, runId: RUN, root: ROOT });
   assert.equal(r.resumes, 1);
   assert.equal(r.unreadable_log_lines, 1);
   assert.deepEqual(r.agents["fixer(tirion)"], { actions: 2, tokens_in: 1500, tokens_out: 300, cost: 0.03, duration_ms: 90_000 });
@@ -98,7 +101,7 @@ test("run health totals come from the run log; a torn last line is counted, not 
 
 test("the markdown lists PRs, rejections, humans, skips and unfinished work in their own sections", () => {
   const { stateDir, runsDir } = setup();
-  const md = renderMarkdown(buildReport({ stateDir, runsDir, runId: RUN }), {});
+  const md = renderMarkdown(buildReport({ stateDir, runsDir, runId: RUN, root: ROOT }), {});
   assert.match(md, /\| 5 \| 1 \| 1 \| 1 \| 2 \|/);
   assert.match(md, /\*\*2 finding\(s\) did not finish and are not fixed\.\*\*/);
   assert.match(md, /\| greet \| BLOCKER \| javascript:S2076 \| src\/routes\/greet.js \| https:\/\/github.com\/o\/r\/pull\/12 \| original issue gone; 0 new security issue\(s\); gate OK \|/);
@@ -112,8 +115,19 @@ test("the markdown lists PRs, rejections, humans, skips and unfinished work in t
   assert.match(md, /\| fixer\(tirion\) \| 2 \| 1500 \| 300 \| 0\.0300 \| 1\.5 min \|/);
 });
 
+test("folders outside the root are refused before anything is read or written", () => {
+  const root = tmp();
+  assert.equal(confineToRoot(root, "reports"), join(root, "reports"));
+  assert.equal(confineToRoot(root, "."), root);
+  for (const bad of ["..", join("..", "x"), tmpdir()]) {
+    assert.throws(() => confineToRoot(root, bad), ReportPathError, bad);
+  }
+  assert.throws(() => buildReport({ stateDir: "..", runId: RUN, root }), ReportPathError);
+  assert.throws(() => writeReport({ stateDir: ".", runsDir: ".", runId: RUN, root, reportsDir: join("..", "out") }), ReportPathError);
+});
+
 test("an empty run still produces a report that says so", () => {
-  const md = renderMarkdown(buildReport({ stateDir: join(tmp(), "missing"), runsDir: tmp(), runId: "none" }), {});
+  const md = renderMarkdown(buildReport({ stateDir: join(tmp(), "missing"), runsDir: tmp(), runId: "none", root: ROOT }), {});
   assert.match(md, /\| 0 \| 0 \| 0 \| 0 \| 0 \|/);
   assert.match(md, /## PRs ready for review\n\nNone\./);
 });
@@ -123,7 +137,7 @@ test("writeReport writes markdown and JSON with secrets redacted", () => {
   const secret = "ghp_abcdefghijklmnop123";
   writeFileSync(join(stateDir, "leak.state.json"), JSON.stringify(state("leak", "needs_human", { last_error: `push denied for ${secret}` })));
   const reportsDir = join(tmp(), "reports");
-  const out = writeReport({ stateDir, runsDir, runId: RUN, reportsDir, env: { GITHUB_TOKEN: secret } });
+  const out = writeReport({ stateDir, runsDir, runId: RUN, reportsDir, root: ROOT, env: { GITHUB_TOKEN: secret } });
   const md = readFileSync(out.markdownPath, "utf8");
   const json = readFileSync(out.jsonPath, "utf8");
   assert.match(md, /# NightWatch Morning Security Report: night-1/);
