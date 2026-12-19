@@ -10,6 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "night-shift": "node scripts/night-shift.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "pretest:coverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\"",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\""

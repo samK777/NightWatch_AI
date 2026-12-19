@@ -1,6 +1,24 @@
 # NightWatch_AI
 Autonomous multi-agent AI security system that discovers, validates and remediates vulnerabilities in web applications overnight.
 
+## Run the whole night shift
+
+```sh
+npm ci
+cp .env.example .env   # SonarQube and (optional) GitHub settings, see docs/auditing.md
+npm run night-shift -- --findings findings.json --run-id my-night --target .e2e/target
+```
+
+One command runs everything: the Omega coordinator (`src/omega.ts`) takes each finding through Validation &
+Remediation, the Auditor (SonarQube re-analysis), the PR step (a **draft** PR on `GITHUB_REPO`, or a local
+proposal in `NIGHTWATCH_PROPOSALS_DIR` without a token; never a merge) and rewrites the Morning Report
+(`reports/<run_id>.md`) after every finding and at the end. Its first line reads
+`Closed X of Y findings. Z need you.` (X: PRs ready for review, Y: findings in the run, Z: `needs_human`).
+`findings.json` holds FindingRecords (`src/contracts.ts`): a JSON array or `{ "findings": [...] }`. The Sonar
+Hunter does not exist yet, so findings come from this file. A failing PR or report step is logged and the
+loop goes on. After a crash, run the same command again: every finding resumes from its saved state.
+Other flags (sandbox image, test command, entry points, fixer, folders) are listed in `scripts/night-shift.ts`.
+
 ## Validation & Remediation (owner: Ujjwal)
 
 For each finding, one Omega workflow (`src/remediation.ts`, built like cookbook recipe 39, crash-safe)

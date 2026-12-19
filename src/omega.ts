@@ -5,6 +5,8 @@
  *   Hunter findings -> parseFindingRecord -> queue (one item per finding, independent)
  *     -> route by saved state:  run | retry (runRemediation)   resume (resumeRemediation)   terminal (nothing)
  *     -> status "auditing"  -> runAudit (re-analysis on SonarQube/SonarCloud, then pass / reject / blocked)
+ *     -> pass and options.pr set  -> runPr (src/audit/pr.ts): draft PR or local proposal, never a merge
+ *     -> options.report set       -> Morning Report rewritten after every finding and once at the end
  *     -> "discarded" findings with attempts left go to the back of the queue for another pass.
  *
  * Rules this file keeps:
@@ -17,25 +19,32 @@
  *  - runRemediation deletes a finding's checkpoint, so it is only called for a new or discarded finding.
  *    A finding that was in flight when the process died always goes through resumeRemediation.
  *  - Terminal findings (pr_opened, needs_human, skipped) are never touched again.
+ *  - A failing PR or report step is logged and never stops the loop. A finding whose PR step threw stays at
+ *    "auditing" (with the error in last_error), so the next run resumes it and tries the PR step again.
  *
  * Shared files (contracts, remediation, auditor, runlog) are only imported, never changed.
  */
 import type { AuditOptions, AuditOutcome } from "./audit/auditor.ts";
 import { auditInputFrom, runAudit } from "./audit/auditor.ts";
+import type { AuditConfig } from "./audit/config.ts";
+import type { PrDeps, PrInput, PrOptions, PrOutcome } from "./audit/pr.ts";
+import { runPr } from "./audit/pr.ts";
+import type { MorningReport, WriteReportOptions } from "./audit/reporter.ts";
+import { reportHeadline, writeReport } from "./audit/reporter.ts";
 import type { AuditInput } from "./audit/types.ts";
 import type { FindingRecord, FindingState, FindingStatus } from "./contracts.ts";
 import { ContractError, MAX_ATTEMPTS, isRetryable, isTerminal, parseFindingRecord } from "./contracts.ts";
 import { isSafeId } from "./paths.ts";
 import type { RemediationOptions, RemediationResult } from "./remediation.ts";
-import { readFindingState, readSavedCheckpoint, resumeRemediation, runRemediation } from "./remediation.ts";
+import { readFindingState, readSavedCheckpoint, resumeRemediation, runRemediation, statePath, writeJsonAtomic } from "./remediation.ts";
 import { RunLog } from "./runlog.ts";
 
 /** What the coordinator did with a finding in one pass. */
 export type OmegaRoute = "run" | "retry" | "resume" | "terminal";
 
 export const OMEGA_DISPOSITIONS = [
-  "ready_for_pr", // fixed, tested, guarded and audited: status stays "auditing" for the PR step
-  "pr_opened", // terminal, already done in an earlier run
+  "ready_for_pr", // fixed, tested, guarded and audited: status stays "auditing" (no PR step set, or it threw)
+  "pr_opened", // terminal: a draft PR or local proposal was delivered, now or in an earlier run
   "needs_human", // terminal
   "skipped", // terminal
   "discarded", // failed with attempts left; the next run retries it
@@ -56,7 +65,17 @@ export interface OmegaFindingOutcome {
   remediation: RemediationResult | null;
   /** The last Auditor outcome, null when the finding never reached the Auditor in this call. */
   audit: AuditOutcome | null;
+  /** The PR step's outcome, null when it did not run in this call (or threw; see error). */
+  pr: PrOutcome | null;
   error: string | null;
+}
+
+/** The last Morning Report the coordinator wrote. */
+export interface OmegaReport {
+  markdown_path: string;
+  json_path: string;
+  /** Line 1 of the markdown: "Closed X of Y findings. Z need you." */
+  headline: string;
 }
 
 export interface OmegaSummary {
@@ -64,6 +83,10 @@ export interface OmegaSummary {
   /** In the order the Hunter sent them. */
   outcomes: OmegaFindingOutcome[];
   counts: Record<OmegaDisposition, number>;
+  /** The final Morning Report; null when options.report is not set or the last write failed. */
+  report: OmegaReport | null;
+  /** Why the last report write failed, if it did. */
+  report_error: string | null;
 }
 
 /** The side-effecting parts of the coordinator; tests pass stand-ins, the defaults call the real modules. */
@@ -71,7 +94,28 @@ export interface OmegaDeps {
   run(finding: FindingRecord, opts: RemediationOptions): Promise<RemediationResult>;
   resume(findingId: string, opts: RemediationOptions): Promise<RemediationResult>;
   audit(input: AuditInput, opts: AuditOptions): Promise<AuditOutcome>;
+  pr(input: PrInput, opts: PrOptions): Promise<PrOutcome>;
+  report(opts: WriteReportOptions): { report: MorningReport; markdownPath: string; jsonPath: string };
   now(): Date;
+}
+
+/** The PR step after an Auditor pass; see src/audit/pr.ts. */
+export interface OmegaPrOptions {
+  /** GitHub settings and proposalsDir; default audit.config. */
+  config?: AuditConfig;
+  /** Push destination; default from the config (see runPr). */
+  remote?: string;
+  /** Stand-ins for fetch, push and git (tests). */
+  deps?: Partial<PrDeps>;
+}
+
+/** The Morning Report; see src/audit/reporter.ts. */
+export interface OmegaReportOptions {
+  reportsDir: string;
+  /** Every report folder must be inside this one; default the current directory. */
+  root?: string;
+  /** The run the report covers; default options.runId or the run id this call makes. */
+  runId?: string;
 }
 
 export interface OmegaOptions {
@@ -90,6 +134,10 @@ export interface OmegaOptions {
   audit: Omit<AuditOptions, "stateDir" | "runsDir" | "env" | "repoDir"> & { repoDir?: string };
   /** Findings worked on at the same time; default 1 (the sandbox, worktrees and scanner are heavy). */
   concurrency?: number;
+  /** Set to deliver a PR for every audited pass. Omitted: findings stop at ready_for_pr (status auditing). */
+  pr?: OmegaPrOptions;
+  /** Set to rewrite the Morning Report after every finding and at the end. */
+  report?: OmegaReportOptions;
   /** Environment used for redaction in the run log; default process.env. */
   env?: NodeJS.ProcessEnv;
   deps?: Partial<OmegaDeps>;
@@ -102,6 +150,8 @@ const defaultDeps = (): OmegaDeps => ({
   run: runRemediation,
   resume: resumeRemediation,
   audit: runAudit,
+  pr: runPr,
+  report: writeReport,
   now: () => new Date(),
 });
 
@@ -189,6 +239,51 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
     repoDir,
     ...(opts.env ? { env: opts.env } : {}),
   };
+  const prOpts: PrOptions | null = opts.pr
+    ? {
+        stateDir: opts.stateDir,
+        runsDir,
+        repoDir,
+        config: opts.pr.config ?? opts.audit.config,
+        ...(opts.pr.remote ? { remote: opts.pr.remote } : {}),
+        ...(opts.pr.deps ? { deps: opts.pr.deps } : {}),
+        ...(opts.env ? { env: opts.env } : {}),
+      }
+    : null;
+
+  // --- Morning Report: rewritten after every finding and at the end; a failure is logged, never thrown ---
+  let report: OmegaReport | null = null;
+  let reportError: string | null = null;
+  const writeMorningReport = (): void => {
+    if (!opts.report) return;
+    try {
+      const r = deps.report({
+        stateDir: opts.stateDir,
+        runsDir,
+        runId: opts.report.runId ?? newRunId,
+        reportsDir: opts.report.reportsDir,
+        now: () => deps.now(),
+        ...(opts.report.root ? { root: opts.report.root } : {}),
+        ...(opts.env ? { env: opts.env } : {}),
+      });
+      report = { markdown_path: r.markdownPath, json_path: r.jsonPath, headline: reportHeadline(r.report) };
+      reportError = null;
+    } catch (err) {
+      report = null;
+      reportError = message(err);
+      note("-", "report error", `Morning Report not written: ${reportError}`);
+    }
+  };
+
+  // A PR step that throws leaves the finding at "auditing"; the error goes in last_error so the report shows it.
+  const recordPrError = (id: string, error: string): void => {
+    try {
+      const s = readFindingState(opts.stateDir, id);
+      if (s && s.status === "auditing") writeJsonAtomic(statePath(opts.stateDir, id), { ...s, last_error: error, updated_at: deps.now().toISOString() });
+    } catch {
+      // The run log already has the error.
+    }
+  };
 
   // --- intake: validate every FindingRecord; one bad or repeated entry never blocks the rest ---
   const ordered: OmegaFindingOutcome[] = [];
@@ -201,6 +296,7 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
     routes: [],
     remediation: null,
     audit: null,
+    pr: null,
     error,
   });
   for (const raw of rawFindings) {
@@ -269,6 +365,21 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
         out.audit = audit;
         out.status = audit.state.status;
         out.error = audit.decision.verdict === "pass" ? null : audit.result.reason;
+
+        if (prOpts && audit.decision.verdict === "pass" && audit.state.status === "auditing") {
+          note(finding.key, "to pr", `branch ${audit.decision.branch ?? "none"} commit ${audit.decision.commit ?? "none"}`);
+          try {
+            const pr = await deps.pr({ run_id: runId, finding, handoff: rem, decision: audit.decision }, prOpts);
+            out.pr = pr;
+            out.status = pr.state.status;
+            out.error = pr.delivery === "blocked" ? pr.result.reason : null;
+          } catch (err) {
+            out.pr = null;
+            out.error = `pr step error: ${message(err)}`;
+            note(finding.key, "pr error", `${out.error}; finding stays auditing and the next run tries the PR step again`);
+            recordPrError(finding.key, out.error);
+          }
+        }
       }
       out.disposition = dispositionOf(out);
     } catch (err) {
@@ -278,6 +389,7 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
       note(finding.key, "error", `${out.error}; saved state kept for the next run`);
     }
     note(finding.key, "pass done", `${out.disposition}${out.status ? ` (status ${out.status})` : ""}${out.error ? `: ${out.error}` : ""}`);
+    writeMorningReport();
   };
 
   // --- rounds: a discarded finding with attempts left goes to the back and gets another pass ---
@@ -293,5 +405,6 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
   const counts = emptyCounts();
   for (const o of ordered) counts[o.disposition]++;
   note("-", "done", OMEGA_DISPOSITIONS.map((d) => `${d} ${counts[d]}`).join(", "));
-  return { run_id: newRunId, outcomes: ordered, counts };
+  writeMorningReport();
+  return { run_id: newRunId, outcomes: ordered, counts, report, report_error: reportError };
 }

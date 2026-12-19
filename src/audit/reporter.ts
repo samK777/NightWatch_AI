@@ -189,9 +189,19 @@ function sonarLine(d: AuditDecision | null): string {
   return `original issue ${orig}; ${s.new_security_issues.length} new security issue(s); gate ${s.quality_gate}`;
 }
 
+/**
+ * Line 1 of the report: "Closed X of Y findings. Z need you." X counts findings with a PR ready for review
+ * (pr_opened), Y every finding of the run, Z the findings sent to a human (needs_human).
+ */
+export function reportHeadline(r: MorningReport): string {
+  return `Closed ${r.counts.pr_opened} of ${r.counts.total} findings. ${r.counts.needs_human} need you.`;
+}
+
 export function renderMarkdown(r: MorningReport, env: NodeJS.ProcessEnv = process.env): string {
   const c = r.counts;
   const out: string[] = [
+    reportHeadline(r),
+    "",
     `# NightWatch Morning Security Report: ${r.run_id}`,
     "",
     `Generated ${r.generated_at}. Run log from ${r.started_at ?? "?"} to ${r.ended_at ?? "?"}.`,

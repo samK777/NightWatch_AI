@@ -16,6 +16,9 @@ other runs and unreadable files are ignored; a torn last log line after a crash 
 node scripts/morning-report.ts --run-id my-run [--state .e2e/state] [--runs runs] [--out reports]
 ```
 
+Line 1 of the markdown is `Closed X of Y findings. Z need you.` (X: `pr_opened`, Y: all findings of the run,
+Z: `needs_human`). `npm run night-shift` rewrites the report after every finding and at the end of the run.
+
 It writes `reports/<run_id>.md` and `reports/<run_id>.json` (`--out` defaults to `NIGHTWATCH_REPORTS_DIR`).
 Run it from the project root: `--state`, `--runs` and `--out` must be folders inside it, anything else is refused.
 Sections: Summary, PRs ready for review, Rejected fixes, Needs a human, Skipped, Unfinished, SonarQube
