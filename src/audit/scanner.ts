@@ -10,7 +10,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { FindingRecord } from "../contracts.ts";
 import { fixBranchName } from "../contracts.ts";
 import { checkGitCommand } from "../guardrails.ts";
@@ -24,6 +24,39 @@ import type { SonarEvidence } from "./types.ts";
 export const SCAN_TIMEOUT_MS = 15 * 60_000;
 /** Bytes of scanner output kept for error messages. */
 const OUTPUT_TAIL = 8_192;
+
+/**
+ * Absolute path of a program, looked up only in absolute PATH entries. Relative entries such as "." or an
+ * empty segment are skipped, so a file planted in the working directory is never run. Null when not found.
+ */
+export function resolveExecutable(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const pathVar = env.PATH ?? env.Path ?? "";
+  const sep = platform === "win32" ? ";" : delimiter;
+  const exts = platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  for (const dir of pathVar.split(sep)) {
+    const d = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (d === "" || !isAbsolute(d)) continue;
+    for (const ext of exts) {
+      const candidate = join(d, `${name}${ext}`);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/** taskkill from the Windows system folder, never from PATH. */
+const TASKKILL = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+
+let gitPath: string | null = null;
+function gitBinary(): string {
+  gitPath ??= resolveExecutable("git");
+  if (!gitPath) throw new Error("git was not found in any absolute PATH directory");
+  return gitPath;
+}
 
 export interface CommandResult {
   code: number | null;
@@ -107,7 +140,7 @@ export const defaultRunCommand: RunCommand = (command, args, opts) =>
       timedOut = true;
       if (win && child.pid) {
         try {
-          execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+          execFileSync(TASKKILL, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
         } catch {
           child.kill();
         }
@@ -127,7 +160,7 @@ export const defaultRunCommand: RunCommand = (command, args, opts) =>
 export const defaultRunGit: RunGit = (repoDir, args) => {
   const g = checkGitCommand(args);
   if (!g.ok) throw new Error(`git ${args.join(" ")} refused: ${g.violations.join("; ")}`);
-  return execFileSync("git", ["-C", repoDir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+  return execFileSync(gitBinary(), ["-C", repoDir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
 };
 
 export interface ReanalyzeInput {

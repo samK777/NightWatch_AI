@@ -227,7 +227,9 @@ function distance(line: number | null, range: LineRange): number {
 }
 
 function nearest(issues: SonarIssue[], range: LineRange): SonarIssue {
-  return issues.reduce((best, i) => (distance(i.line, range) < distance(best.line, range) ? i : best));
+  const [first, ...rest] = issues;
+  if (!first) throw new Error("nearest() needs at least one issue");
+  return rest.reduce((best, i) => (distance(i.line, range) < distance(best.line, range) ? i : best), first);
 }
 
 /**
@@ -264,7 +266,9 @@ export function newSecurityIssues(base: SonarIssue[], branch: SonarIssue[]): Son
     }
     const score = (p: SonarIssue): number =>
       (p.message === b.message ? 0 : 1_000_000) + (p.line !== null && b.line !== null ? Math.abs(p.line - b.line) : 0);
-    const best = candidates.reduce((x, y) => (score(y.p) < score(x.p) ? y : x));
+    const [first, ...rest] = candidates;
+    if (!first) continue;
+    const best = rest.reduce((x, y) => (score(y.p) < score(x.p) ? y : x), first);
     pool.splice(best.idx, 1);
   }
   return added;

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { FindingRecord } from "../../src/contracts.ts";
 import { loadAuditConfig } from "../../src/audit/config.ts";
 import type { CommandResult, RunCommand } from "../../src/audit/scanner.ts";
-import { defaultRunCommand, parseReportTask, reanalyze, scannerArgs, scannerEnv } from "../../src/audit/scanner.ts";
+import { defaultRunCommand, parseReportTask, reanalyze, resolveExecutable, scannerArgs, scannerEnv } from "../../src/audit/scanner.ts";
 import { SonarError } from "../../src/audit/sonar.ts";
 import { FakeHttp } from "./fake-http.ts";
 
@@ -221,6 +221,25 @@ test("a failed SonarQube analysis task fails the re-analysis", async () => {
     reanalyze({ repoDir: repo, finding: FINDING, branch: "fix/F1", commit }, cfg, { fetch: fakeSonar({ task: "FAILED" }).fetch, run: fakeScanner(), tmpRoot: tmp("nw-scan-tmp-") }),
     (e: unknown) => e instanceof SonarError && e.kind === "task_failed",
   );
+});
+
+test("resolveExecutable finds programs in absolute PATH entries only", () => {
+  const abs = tmp("nw-scan-bin-");
+  const win = process.platform === "win32";
+  const file = win ? "tool.exe" : "tool";
+  writeFileSync(join(abs, file), "");
+  const sep = win ? ";" : ":";
+  assert.equal(resolveExecutable("tool", { PATH: `${abs}` }), join(abs, file));
+  assert.equal(resolveExecutable("missing", { PATH: abs }), null);
+  // A relative entry is never searched, even when the program is there.
+  const prev = process.cwd();
+  process.chdir(abs);
+  try {
+    assert.equal(resolveExecutable("tool", { PATH: `.${sep}${sep}relative` }), null);
+  } finally {
+    process.chdir(prev);
+  }
+  assert.ok(resolveExecutable("git"), "git is on PATH for these tests");
 });
 
 test("defaultRunCommand runs a program and returns its exit code and output", async () => {
