@@ -30,7 +30,7 @@ node scripts/e2e.ts --finding greet --resume
 ```
 
 `--finding` is one of `greet`, `users`, `docs`, `accounts`, `redirect` or `lines`. These are
-FindingRecords built by hand from the target's README, because there is no SonarQube project yet.
+FindingRecords built by hand from the target's README, not live imports from [Project A](https://sonarcloud.io/project/overview?id=ujj14kal_nightwatch-target).
 `--fixer standin-break-test` and `--fixer standin-edit-test` swap Tirion for a scripted **stand-in**
 (`scripts/standin-fixer.mjs`), used only to show that the regression check and the guard rails work.
 The script prints the returned result and writes `runs/<run_id>.jsonl` and `runs/night-shift.log`.
@@ -47,7 +47,34 @@ Workflow state goes in `.e2e/state`.
 **Scope boundary:** the crew only fixes code. It never writes, runs or stores exploits, payloads or
 proof-of-concept code. The Validator's "exploitability" check is static evidence only.
 
+### Controlled validation and demo (E2–E4, E10)
+
+The team's scope requires **both** static evidence and the target's own tests in isolation.
+A `confirmed` verdict establishes reachability, not runtime exploitability. An uncertain verdict
+stops at `needs_human`. Docker checks behavior after the patch; a regression PASS alone does not
+mean every test passed (a pre-existing failure can persist). Inspect both counts before claiming green.
+
+Run `node scripts/show-remediation.ts` from the crew root for a **read-only review of recorded evidence**.
+It checks the original results against the logged handoffs. It does not call a model, start Docker,
+change branches or simulate a live run. For the live segment, use the end-to-end command above in a
+fresh clone with a new run ID and the local test image. Keep the terminal and actual handoffs visible;
+never rerun against a clone whose existing fix branch you want to keep.
+
+| Time | Show and explain |
+|---|---|
+| 0–10 s | Show the input key and the Validator's entry-point path. Identify a hand-built input as such. |
+| 10–25 s | Show the actual Tirion session and `git -C .e2e/target show --stat fix/e2e-greet-s2076` for a retained fix. Explain the one-file limit. |
+| 25–40 s | Show the Docker BASE and BRANCH counts, guard verdict and final status. On `auditing`, hand off the commit, not a claim of Sonar closure. On failure show the actual reason instead. |
+
 ### Evidence
+
+- [Two rejected patches](evidence/standin-escalation.txt) and [trace](runs/standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2.jsonl):
+  `node scripts/check-escalation.ts` uses a temporary clone of `.e2e/target` and the local Docker image.
+  Two separate processes reuse saved state without supplying `--attempts`. The **stand-in** changes the
+  greeting; real tests reject it twice. The check verifies cleanup after each attempt. This proves the
+  escalation path, not live D2. For live D2, use real Tirion on an unresolved case, retry only after
+  `discarded` with the same state and run ID, omit `--attempts` both times, and keep both outcomes.
+  A quota error, an injected regression or a successful retry is not evidence of an unfixable finding.
 
 - [evidence/d3.txt](evidence/d3.txt): a stand-in fix breaks a real target test. The real Docker BASE vs
   BRANCH check gives FAIL, and the branch is discarded.

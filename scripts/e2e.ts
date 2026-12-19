@@ -4,7 +4,7 @@
  * BRANCH regression, guard rails) unless a stand-in fixer is chosen. Writes runs/<run_id>.jsonl and
  * runs/night-shift.log and prints the returned RemediationResult as JSON.
  *
- * There is no SonarQube project yet, so the FindingRecords below are built by hand from the target's
+ * This standalone runner does not fetch from SonarQube. Its FindingRecords come from the target's
  * README ("Known findings"); their keys start with "e2e-".
  *
  *   node scripts/e2e.ts --finding greet [--fixer tirion|standin-break-test|standin-edit-test]
