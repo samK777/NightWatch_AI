@@ -19,6 +19,7 @@ import type { SubagentRunResult } from "@future-agi/omega-core";
 import type { FindingRecord, FindingStatus, ResultRecord } from "./contracts.ts";
 import { MAX_ATTEMPTS, fixBranchName } from "./contracts.ts";
 import { checkGitCommand } from "./guardrails.ts";
+import { gitBin, resolveInside, safeEnv } from "./paths.ts";
 
 export interface FixerConfig {
   /** Local clone of the TARGET repo; only its worktrees are written. */
@@ -176,13 +177,14 @@ export function parseTirionResult(stdout: string, exitCode: number | null): Tiri
 function git(dir: string, args: string[], timeout = 60_000): string {
   const guard = checkGitCommand(args);
   if (!guard.ok) throw new Error(`guard rail: ${guard.violations.join("; ")}`);
-  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync(gitBin(), ["-C", dir, ...args], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"], env: safeEnv() });
 }
 
 /** Removes any partial worktree and branch for this finding, then makes a fresh one from baseRef. */
 export function prepareCleanBranch(cfg: FixerConfig, findingId: string): { branch: string; worktree: string } {
   const branch = fixBranchName(findingId);
-  const worktree = join(cfg.worktreeRoot, branch.replace("/", "-"));
+  // The branch-derived folder name must stay a single entry inside the worktree root.
+  const worktree = resolveInside(cfg.worktreeRoot, branch.replace("/", "-"));
   mkdirSync(cfg.worktreeRoot, { recursive: true });
   if (existsSync(worktree)) {
     try {
