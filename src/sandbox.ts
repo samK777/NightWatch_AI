@@ -15,6 +15,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { TestRun } from "./regression.ts";
 import { parseJUnit } from "./regression.ts";
+import { gitBin, safeEnv, tarBin } from "./paths.ts";
 
 export interface SandboxConfig {
   /** Docker image with the target's toolchain (including tar) and dependencies pre-installed. */
@@ -75,9 +76,10 @@ export function buildDockerArgs(name: string, cfg: SandboxConfig): string[] {
 
 /** The tracked files of `ref` as a tar archive; reads the repo, writes nothing. */
 export function gitArchive(repoDir: string, ref: string): Buffer {
-  return execFileSync("git", ["-C", repoDir, "archive", "--format=tar", ref], {
+  return execFileSync(gitBin(), ["-C", repoDir, "archive", "--format=tar", ref], {
     maxBuffer: 512 * 1024 * 1024,
     timeout: 120_000,
+    env: safeEnv(),
   });
 }
 
@@ -101,7 +103,7 @@ function copyOut(docker: string, name: string, path: string): string | null {
       timeout: DOCKER_CALL_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    return execFileSync("tar", ["-x", "-O", "-f", "-"], { input: tar, encoding: "utf8", timeout: DOCKER_CALL_TIMEOUT_MS });
+    return execFileSync(tarBin(), ["-x", "-O", "-f", "-"], { input: tar, encoding: "utf8", timeout: DOCKER_CALL_TIMEOUT_MS, env: safeEnv() });
   } catch {
     return null;
   }

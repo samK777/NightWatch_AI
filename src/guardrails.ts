@@ -10,6 +10,7 @@
  *  - no push to main, no merge, no force-push.
  */
 import { execFileSync } from "node:child_process";
+import { gitBin, safeEnv } from "./paths.ts";
 
 export type ChangeKind = "A" | "M" | "D" | "R";
 
@@ -211,7 +212,7 @@ export function parseAddedLines(patch: string): Map<string, string[]> {
 /** Reads the diff between base and head from a local git checkout. */
 export function collectDiff(repoDir: string, base: string, head: string): DiffInput {
   const git = (...a: string[]) =>
-    execFileSync("git", ["-C", repoDir, ...a], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 60_000 });
+    execFileSync(gitBin(), ["-C", repoDir, ...a], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 60_000, env: safeEnv() });
   return {
     changes: parseNameStatus(git("diff", "--name-status", "-M", `${base}...${head}`)),
     added: parseAddedLines(git("diff", "-U0", "--no-color", "--no-ext-diff", `${base}...${head}`)),
