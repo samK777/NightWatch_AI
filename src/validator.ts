@@ -28,18 +28,20 @@ export interface ValidatorResult {
 
 const JS_EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
-const TEST_RE = /(^|\/)(test|tests|__tests__|__mocks__|spec|e2e|cypress)\/|\.(test|spec)\.[cm]?[jt]sx?$/i;
-const EXAMPLE_RE = /(^|\/)(examples?|samples?|demos?)\//i;
-const VENDOR_RE = /(^|\/)(vendor|node_modules|third_party|bower_components)\/|\.min\.js$/i;
+const TEST_DIR_RE = /(?:^|\/)(?:test|tests|__tests__|__mocks__|spec|e2e|cypress)\//i;
+const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const EXAMPLE_RE = /(?:^|\/)(?:examples?|samples?|demos?)\//i;
+const VENDOR_DIR_RE = /(?:^|\/)(?:vendor|node_modules|third_party|bower_components)\//i;
+const MINIFIED_RE = /\.min\.js$/i;
 
 export function classifyPath(file: string): ValidatorResult | null {
-  if (TEST_RE.test(file)) {
+  if (TEST_DIR_RE.test(file) || TEST_FILE_RE.test(file)) {
     return { verdict: "low_risk_skip", reason: "test-only code", evidence: [`${file} is a test file`] };
   }
   if (EXAMPLE_RE.test(file)) {
     return { verdict: "low_risk_skip", reason: "example code", evidence: [`${file} is under an example folder`] };
   }
-  if (VENDOR_RE.test(file)) {
+  if (VENDOR_DIR_RE.test(file) || MINIFIED_RE.test(file)) {
     return { verdict: "low_risk_skip", reason: "vendored code; fix it upstream", evidence: [`${file} is vendored`] };
   }
   return null;
@@ -98,21 +100,66 @@ export function stripSource(src: string, blankStrings: boolean): string {
   return out;
 }
 
-const IMPORT_RES = [
-  /\bimport\s+(?:[^'"`;]*?\s+from\s+)?['"]([^'"\n]+)['"]/g,
-  /\bexport\s+[^'"`;]*?\s+from\s+['"]([^'"\n]+)['"]/g,
-  /\brequire\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g,
-  /\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g,
-];
+const CALL_IMPORT_RES = [/\brequire\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g, /\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g];
+/** `import` / `export` as a keyword followed by whitespace; the clause after it is parsed by hand. */
+const STATEMENT_KEYWORD_RES = { import: /\bimport(?=\s)/g, export: /\bexport(?=\s)/g } as const;
+const WS_RE = /\s/;
+
+const isQuote = (ch: string | undefined): boolean => ch === "'" || ch === '"';
+
+/** The specifier in a quoted string starting at `quote`: [specifier, index after the closing quote], or null. */
+function quotedSpecifier(text: string, quote: number): [string, number] | null {
+  let i = quote + 1;
+  while (i < text.length && !isQuote(text[i]) && text[i] !== "\n") i++;
+  if (i === quote + 1 || !isQuote(text[i])) return null;
+  return [text.slice(quote + 1, i), i + 1];
+}
+
+/**
+ * True when `clause` (the text between the keyword and the quote, holding no quote, backtick or ";") is
+ * `<ws> <anything> <ws> from <ws>`: the shape of `import x from "..."` and `export {x} from "..."`.
+ */
+function isFromClause(clause: string): boolean {
+  const body = clause.trimEnd();
+  if (body.length === clause.length || !body.endsWith("from")) return false;
+  const head = body.slice(0, -"from".length);
+  return head.length >= 2 && WS_RE.test(head[0]) && WS_RE.test(head[head.length - 1]);
+}
+
+/**
+ * Specifiers of `import "x"`, `import ... from "x"` and `export ... from "x"`, found by a linear scan
+ * instead of a backtracking regex.
+ */
+function statementSpecifiers(text: string, keyword: "import" | "export"): string[] {
+  const out: string[] = [];
+  let resumeAt = 0;
+  for (const m of text.matchAll(STATEMENT_KEYWORD_RES[keyword])) {
+    if (m.index < resumeAt) continue;
+    const from = m.index + m[0].length;
+    let end = from;
+    while (end < text.length && !isQuote(text[end]) && text[end] !== "`" && text[end] !== ";") end++;
+    if (!isQuote(text[end])) continue;
+    const clause = text.slice(from, end);
+    const bare = keyword === "import" && clause.trim() === "";
+    if (!bare && !isFromClause(clause)) continue;
+    const spec = quotedSpecifier(text, end);
+    if (!spec) continue;
+    out.push(spec[0]);
+    resumeAt = spec[1];
+  }
+  return out;
+}
 
 /** Relative module specifiers a JS/TS file imports, requires or re-exports. */
 export function relativeImports(src: string): string[] {
   const text = stripSource(src, false);
   const found = new Set<string>();
-  for (const re of IMPORT_RES) {
-    for (const m of text.matchAll(re)) {
-      if (m[1].startsWith(".")) found.add(m[1]);
-    }
+  const specs = [...statementSpecifiers(text, "import"), ...statementSpecifiers(text, "export")];
+  for (const re of CALL_IMPORT_RES) {
+    for (const m of text.matchAll(re)) specs.push(m[1]);
+  }
+  for (const spec of specs) {
+    if (spec.startsWith(".")) found.add(spec);
   }
   return [...found];
 }
@@ -196,7 +243,7 @@ export function importChain(graph: Map<string, string | null>, target: string): 
   return chain;
 }
 
-const FN_DECL = /^\s*(export\s+)?(default\s+)?(async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/;
+const FN_DECL = /^\s*(export\s+)?(default\s+)?(async\s+)?function\s*(?:\*\s*)?([A-Za-z_$][\w$]*)\s*\(/;
 const FN_EXPR =
   /^\s*(export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/;
 
