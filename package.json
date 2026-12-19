@@ -15,6 +15,7 @@
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\""
   },
   "devDependencies": {
+    "@sonar/scan": "^5.1.0",
     "@types/node": "^24.19.5",
     "typescript": "^7.1.2"
   },
