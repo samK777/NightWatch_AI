@@ -105,6 +105,12 @@ async function main(): Promise<number> {
   if (findingsPath && values["from-sonar"]) throw new UsageError("use --findings or --from-sonar, not both");
   if (!findingsPath && !projectKey) throw new UsageError("--findings <file> or --from-sonar <projectKey> (or SONAR_PROJECT_KEY) is required");
   if (projectKey !== undefined && !isProjectKey(projectKey)) throw new UsageError("--from-sonar: not a SonarCloud project key");
+  // Never compare a live queue with a different project's baseline, even in dry-run mode.
+  if (projectKey) {
+    const baseline = process.env.SONAR_PROJECT_KEY?.trim();
+    if (baseline && baseline !== projectKey) throw new UsageError("--from-sonar must match SONAR_PROJECT_KEY");
+    process.env.SONAR_PROJECT_KEY = projectKey;
+  }
   const source = findingsPath ?? `sonar:${projectKey}`;
 
   if (values["hunt-only"]) {

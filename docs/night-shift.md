@@ -25,6 +25,8 @@ flag even after the script name.) Priority: CLI flag > environment / `.env` > de
 | `--from-sonar <projectKey>` | `SONAR_PROJECT_KEY` (used when neither flag is given) | Live: open `VULNERABILITY` issues and `TO_REVIEW` security hotspots of the project, all pages (`src/hunter.ts`). |
 | `--hunt-only` | | With `--from-sonar`: fetch, save the queue to `<state>/sonar-queue.json`, print it, run nothing. |
 
+The runner uses one baseline for ingestion and auditing. `--from-sonar` supplies `SONAR_PROJECT_KEY` if unset; if both are supplied they must match. `SONAR_VERIFY_PROJECT_KEY`, when used, must name a separate project dedicated to verifying fixes. Never point it at the original project.
+
 The Hunter calls only `GET api/issues/search` (`componentKeys`, `types=VULNERABILITY`, `resolved=false`, `ps=500`,
 `p`, optional `organization`) and `GET api/hotspots/search` (`projectKey`, `status=TO_REVIEW`, `ps=100`, `p`); the
 documentation for each parameter is quoted in [integrations.md](integrations.md#sonarqube-cloud-web-api-the-hunter).

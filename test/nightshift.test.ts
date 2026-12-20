@@ -208,6 +208,17 @@ test("reports redact secrets from error text, and any failed finding makes the e
   assert.ok(!readFileSync(writeSummary(report, d, env), "utf8").includes(SECRET));
 });
 
+test("CLI refuses a live queue from a different project before preflight or polling", () => {
+  const d = tmp();
+  writeFileSync(join(d, ".env"), "SONAR_PROJECT_KEY=original\n");
+  const r = spawnSync(process.execPath, [resolve("scripts/night-shift.ts"), "--from-sonar", "other", "--allow-blocked-audit"], {
+    cwd: d, encoding: "utf8", env: { PATH: process.env.PATH ?? "" },
+  });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /--from-sonar must match SONAR_PROJECT_KEY/);
+  assert.deepEqual(readdirSync(d), [".env"]);
+});
+
 test("CLI: --dry-run converts and lists findings without running or writing anything", () => {
   const d = tmp();
   const file = join(d, "f.json");
