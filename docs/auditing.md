@@ -33,7 +33,7 @@ Run: `node --test "test/audit/*.test.ts"` and `npm run typecheck`.
 
 1. Refuses unless the branch is `fix/<finding key>` and still points at the tested commit.
 2. Checks that commit out into a throwaway detached worktree (removed afterwards, even on failure).
-3. Runs `sonar-scanner-npm` there with `sonar.branch.name=fix/<id>`. The token goes only through the
+3. Runs `sonar-scanner-npm` there with `sonar.branch.name=fix/<id>` by default. With `SONAR_VERIFY_PROJECT_KEY`, the scanner instead submits the tested commit as the main branch of a separate verification project. Use a dedicated project with the same analysis settings and visibility appropriate for the source. The token goes only through the
    scanner's environment (`SONAR_TOKEN`), never the command line; `GITHUB_TOKEN` is removed.
 4. Reads `report-task.txt` and polls `api/ce/task` until SonarQube has processed the analysis.
 5. Compares the branch with the main branch (`api/issues/search` for open vulnerabilities,

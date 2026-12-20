@@ -1,6 +1,8 @@
 # Readiness checks, 20 December 2026
 
-**Not cleared for unattended live delivery.** Neither 30-minute check is the six-hour run.
+**One live finding delivered. The six-hour run is still outstanding.** Neither 30-minute check is the six-hour run.
+
+- [Live delivery](d1-live-verify-3.txt): after the earlier blocked attempts, the S4790 finding passed Docker regression and the separate Sonar verification project. NightWatch opened [target draft PR #1](https://github.com/ujj14kal/nightwatch-target/pull/1). This is evidence for that single run, not for subsequent hardening changes.
 
 - `hunter-live.txt`: public Project A queue, nine issues. `d1-live-stages.txt` selects timestamp, run ID, agent, action, result prefix and token/cost columns from `d1-live-3`. Real Tirion, Docker (15 passing on each revision) and guard passed. The scanner refused analysis. No target PR was opened. Private raw scanner logs stay local.
 - `d13-recovery.txt`: failed timing experiment. The test watchdog was set to 4.5 seconds, shorter than the normal 30-second heartbeat. Four restarts occurred, not the expected one. Do not use this threshold in production. The default is 10 minutes. `d13-watchdog75.txt`: with a 75-second test threshold, a paused empty-queue runner produced exactly one watchdog restart, a new heartbeat after 77.443 seconds and one restart in the report. The supervisor exited cleanly. This does not prove mid-fix recovery.

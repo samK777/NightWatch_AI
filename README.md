@@ -82,7 +82,7 @@ FindingRecords built by hand from the target's README, not live imports from [Pr
 `--fixer standin-break-test` and `--fixer standin-edit-test` swap Tirion for a scripted **stand-in**
 (`scripts/standin-fixer.mjs`), used only to show that the regression check and the guard rails work.
 The script prints the returned result and writes `runs/<run_id>.jsonl` and `runs/night-shift.log`.
-Workflow state goes in `.e2e/state`.
+This standalone `scripts/e2e.ts` harness uses `.e2e/state`. The night-shift runner and supervisor share `.nightwatch/state` by default.
 
 ### Hard rules
 
