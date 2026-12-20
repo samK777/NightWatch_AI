@@ -56,7 +56,7 @@ documentation for each parameter is quoted in [integrations.md](integrations.md#
 | `--prepare-command` | `NIGHTWATCH_SANDBOX_PREPARE_COMMAND` | none | Run first in the container. |
 | `--junit-path` | `NIGHTWATCH_SANDBOX_JUNIT_PATH` | none | JUnit report path, repo-relative. |
 | `--sandbox-timeout-ms` | `NIGHTWATCH_SANDBOX_TIMEOUT_MS` | `300000` | |
-| `--tirion-bin` | `NIGHTWATCH_TIRION_BIN` | `tirion` on PATH | |
+| `--tirion-bin` | `NIGHTWATCH_TIRION_BIN` | `tirion` on PATH | The flag must match the configured absolute path or the default PATH lookup. Set custom paths in the environment, including under supervision. |
 | `--timeout-ms` | `NIGHTWATCH_TIRION_TIMEOUT_MS` | `600000` | One Tirion run. |
 | `--secret-env NAME` (repeatable) | `NIGHTWATCH_SECRET_ENV` (comma list) | none | Names of host variables Tirion may see (e.g. its model key). Names only. |
 | `--entry-point P` (repeatable) | `NIGHTWATCH_ENTRY_POINTS` (comma list) | target's `package.json` | Entry points for the reachability check. |

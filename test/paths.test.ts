@@ -11,6 +11,7 @@ import {
   isSafeId,
   resolveAllowedDir,
   resolveBin,
+  resolveTirion,
   resolveInside,
   safeEnv,
   safeStem,
@@ -19,6 +20,14 @@ import {
 import { checkpointPath, statePath } from "../src/remediation.ts";
 import { RunLog, oneLine } from "../src/runlog.ts";
 
+test("CLI cannot select an arbitrary executable or traverse to one", () => {
+  const env = { PATH: "", NIGHTWATCH_TIRION_BIN: process.execPath };
+  assert.equal(resolveTirion(process.execPath, env), process.execPath);
+  assert.equal(resolveTirion(process.execPath, { PATH: "" }), null);
+  assert.equal(resolveTirion("/bin/sh", env), null);
+  assert.equal(resolveTirion("../tirion", env), null);
+  assert.equal(resolveTirion("tirion", { PATH: "" }), null);
+});
 const UUID = "27cf27e1-c942-42a3-9cf8-d547ac1440f2";
 
 test("isSafeId accepts the finding and run ids used in runs/ and evidence", () => {

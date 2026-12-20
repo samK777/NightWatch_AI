@@ -43,7 +43,7 @@ import {
 } from "../src/nightshift.ts";
 import type { OmegaOptions } from "../src/omega.ts";
 import { runOmega } from "../src/omega.ts";
-import { findExecutable, resolveAllowedDir } from "../src/paths.ts";
+import { resolveTirion, resolveAllowedDir } from "../src/paths.ts";
 import { oneLine, redact } from "../src/runlog.ts";
 
 const USAGE =
@@ -159,12 +159,13 @@ async function main(): Promise<number> {
   // finding at once ("no result-json" -> needs_human). Refuse to start instead.
   if (fixerChoice === "tirion") {
     const wanted = checked.remediation?.fixer?.tirionBin ?? "tirion";
-    const found = findExecutable(wanted, process.env);
+    const found = resolveTirion(wanted, process.env);
     if (!found) {
-      warn(`error: Tirion "${wanted}" not found on PATH; set NIGHTWATCH_TIRION_BIN (or --tirion-bin) to its absolute path`);
+      warn(`error: Tirion "${wanted}" not trusted or unavailable; set NIGHTWATCH_TIRION_BIN to its absolute path`);
       warn("nothing was run");
       return 2;
     }
+    if (checked.remediation?.fixer) checked.remediation.fixer.tirionBin = found;
     say(`# tirion: ${found}`);
   }
   const pollIntervalMs = positiveNumber("poll-interval-ms", values["poll-interval-ms"], DEFAULT_POLL_INTERVAL_MS, true) as number;

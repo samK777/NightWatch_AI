@@ -32,6 +32,16 @@ export function findExecutable(command: string, env: NodeJS.ProcessEnv): string 
   return null;
 }
 
+/** CLI input may select a trusted Tirion, never supply a path to probe or execute. */
+export function resolveTirion(requested: string, env: NodeJS.ProcessEnv): string | null {
+  const configured = env.NIGHTWATCH_TIRION_BIN?.trim();
+  if (configured && configured !== "tirion") {
+    if (!isAbsolute(configured) || requested !== configured) return null;
+    return findExecutable(configured, env);
+  }
+  const installed = findExecutable("tirion", env);
+  return requested === "tirion" || requested === installed ? installed : null;
+}
 /** Characters allowed in an id used as (part of) a file name. */
 const SAFE_ID_RE = /^[A-Za-z0-9._-]+$/;
 const UNSAFE_ID_CHARS_RE = /[^A-Za-z0-9._-]+/g;
