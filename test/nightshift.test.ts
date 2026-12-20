@@ -164,8 +164,10 @@ test("end to end: a Sonar-shaped file goes through ingestion into the real runOm
 test("reports redact secrets from error text, and any failed finding makes the exit code 1", () => {
   const omega: OmegaSummary = {
     run_id: "run-x",
+    report: null,
+    report_error: null,
     counts: { ready_for_pr: 0, pr_opened: 0, needs_human: 0, skipped: 0, discarded: 0, failed: 1, invalid: 0, duplicate: 0 },
-    outcomes: [{ finding_id: "F", disposition: "failed", status: "fixing", routes: ["run"], remediation: null, audit: null, error: `coordinator error: token ${SECRET} rejected\nline2` }],
+    outcomes: [{ finding_id: "F", disposition: "failed", status: "fixing", routes: ["run"], remediation: null, audit: null, pr: null, error: `coordinator error: token ${SECRET} rejected\nline2` }],
   };
   const report = { run_id: "run-x", started_at: "a", finished_at: "b", findings_file: "f.json", ingest: { total: 1, accepted: 1, rejected: [], rewrittenKeys: [], notes: [] }, omega };
   const env = { SONAR_TOKEN: SECRET };
