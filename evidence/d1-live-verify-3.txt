@@ -1,0 +1,22 @@
+# 2 variable(s) loaded from .env
+# target repo: /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/.e2e/target-live
+# base ref: origin/main
+# worktree root: /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/.e2e/worktrees-live-verify-3
+# state dir: /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/.nightwatch/live-verify-3
+# runs dir: /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/runs
+# sandbox image: nightwatch-target-deps
+# concurrency: 1
+# sonar host: https://sonarcloud.io
+# sonar project: ujj14kal_nightwatch-target
+# sonar: live (ujj14kal_nightwatch-target, fixes verified in [REDACTED] on https://sonarcloud.io); PRs: draft PRs on ujj14kal/nightwatch-target against main
+warning: Credentials validated; project analysis permission is not verified until the scan succeeds.
+# tirion: /Users/ujjwalkalra14/.tirion/cache/global/self-command/8cf55ea01c9f4f83/tirion
+# night shift live-verify-3: source .e2e/live-s4790.json; fixer tirion
+# heartbeat: /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/.night-shift/heartbeat.json
+night-shift run live-verify-3  (2026-12-20T17:53:54.575Z -> 2026-12-20T17:54:55.905Z)
+input: .e2e/live-s4790.json: 1 record(s), 1 accepted, 0 rejected, 0 key(s) rewritten
+omega: ready_for_pr 0, pr_opened 1, needs_human 0, skipped 0, discarded 0, failed 0, invalid 0, duplicate 0
+  AaKKr9h5u0pM1qG6bfMx  pr_opened  pr_opened  SonarQube confirms the fix: original issue gone, no new security issues, quality gate OK; ready for PR
+# summary written to /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/runs/night-shift-live-verify-3.summary.json
+Closed 1 of 1 findings. 0 need you.
+Morning Report: /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-prove-the-nightwatch-crew-is-ready/reports/live-verify-3.md
