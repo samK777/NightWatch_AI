@@ -131,7 +131,7 @@ export interface OmegaOptions {
   /** Fixer, validator, sandbox and stand-in deps of the Remediation workflow. */
   remediation?: Pick<RemediationOptions, "fixer" | "validator" | "sandbox" | "deps">;
   /** The Auditor's config. repoDir defaults to remediation.fixer.repoDir (the scanned repository's clone). */
-  audit: Omit<AuditOptions, "stateDir" | "runsDir" | "env" | "repoDir"> & { repoDir?: string };
+  audit: Omit<AuditOptions, "stateDir" | "runsDir" | "env" | "repoDir" | "worktreeRoot"> & { repoDir?: string };
   /** Findings worked on at the same time; default 1 (the sandbox, worktrees and scanner are heavy). */
   concurrency?: number;
   /** Set to deliver a PR for every audited pass. Omitted: findings stop at ready_for_pr (status auditing). */
@@ -236,6 +236,7 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
   });
   const auditOpts: AuditOptions = {
     ...opts.audit,
+    worktreeRoot: opts.remediation?.fixer?.worktreeRoot,
     stateDir: opts.stateDir,
     runsDir,
     repoDir,
