@@ -25,7 +25,7 @@ import { checkSonarAccess } from "../src/audit/preflight.ts";
 import { writeReport } from "../src/audit/reporter.ts";
 import type { FindingRecord } from "../src/contracts.ts";
 import type { HuntResult } from "../src/hunter.ts";
-import { DEFAULT_SONAR_HOST, formatHunt, hunt, isProjectKey, writeQueue } from "../src/hunter.ts";
+import { assertUsableHunt, DEFAULT_SONAR_HOST, formatHunt, hunt, isProjectKey, writeQueue } from "../src/hunter.ts";
 import { ingestRecords, readFindingsFile } from "../src/ingest.ts";
 import { DEFAULT_HEARTBEAT_FILE, DEFAULT_POLL_INTERVAL_MS, Heartbeat, runLoop } from "../src/loop.ts";
 import type { NightShiftReport } from "../src/nightshift.ts";
@@ -110,6 +110,7 @@ async function main(): Promise<number> {
   if (values["hunt-only"]) {
     if (!projectKey) throw new UsageError("--hunt-only needs --from-sonar <projectKey>");
     const result = await liveQueue(projectKey, process.env);
+    assertUsableHunt(result);
     const path = writeQueue(defaultStateDir(values.state, process.env), result);
     for (const line of formatHunt(result)) say(line);
     say(`# queue saved to ${path}`);
@@ -133,6 +134,7 @@ async function main(): Promise<number> {
     let records: unknown[];
     if (projectKey) {
       const result = await liveQueue(projectKey, process.env);
+      assertUsableHunt(result);
       for (const line of formatHunt(result)) say(line);
       records = result.queue;
     } else {
@@ -230,6 +232,7 @@ async function main(): Promise<number> {
   const poll = async (): Promise<FindingRecord[]> => {
     if (!projectKey) return ingestRecords(readFindingsFile(findingsPath as string)).findings;
     const result = await liveQueue(projectKey, process.env);
+    assertUsableHunt(result);
     const path = writeQueue(opts.stateDir, result);
     say(`# hunter: ${Number(result.queue.length)} queued (${Number(result.fetched.vulnerabilities)} vulnerabilities, ${Number(result.fetched.hotspots)} hotspots${result.complete ? "" : ", INCOMPLETE"}); saved to ${path}`);
     return result.queue;
