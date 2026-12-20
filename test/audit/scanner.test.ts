@@ -157,6 +157,38 @@ test("reanalyze scans the tested commit in a throwaway worktree and returns Sona
   assert.equal(git(repo, "branch", "--show-current"), "main");
 });
 
+test("with a verify project the fix is scanned as that project's main branch and compared with the real main", async () => {
+  const { repo, commit } = makeRepo();
+  const vcfg = loadAuditConfig({ SONAR_TOKEN: TOKEN, SONAR_ORGANIZATION: "org", SONAR_PROJECT_KEY: PROJECT, SONAR_VERIFY_PROJECT_KEY: "verify" });
+  const base = [{ key: "B", rule: FINDING.rule, component: `${PROJECT}:src/greet.js`, line: 2, type: "VULNERABILITY", status: "OPEN", message: FINDING.message }];
+  const added = [{ key: "V", rule: "javascript:S5146", component: "verify:src/greet.js", line: 1, type: "VULNERABILITY", status: "OPEN", message: "redirect" }];
+  const http = new FakeHttp()
+    .on("GET", "/api/ce/task", { json: { task: { id: "T42", status: "SUCCESS" } } })
+    .on("GET", "/api/issues/search", (c) => {
+      const issues = c.url.searchParams.get("componentKeys") === "verify" ? added : base;
+      return { json: { paging: { total: issues.length }, issues } };
+    })
+    .on("GET", "/api/hotspots/search", { json: { paging: { total: 0 }, hotspots: [] } })
+    .on("GET", "/api/qualitygates/project_status", { json: { projectStatus: { status: "OK", conditions: [] } } });
+  const calls: ScanCall[] = [];
+  const e = await reanalyze({ repoDir: repo, finding: FINDING, branch: "fix/F1", commit }, vcfg, {
+    fetch: http.fetch,
+    run: fakeScanner({}, calls),
+    tmpRoot: tmp("nw-scan-tmp-"),
+    sleep: async () => {},
+  });
+  const c = calls[0]!;
+  assert.equal(arg(c.args, "sonar.projectKey"), "verify");
+  assert.equal(arg(c.args, "sonar.branch.name"), undefined, "no branch: the verify project's main branch");
+  assert.equal(c.fileAtScan, "const x = 1;\nsafe(userInput);\n");
+  for (const call of [...http.callsTo("/api/issues/search"), ...http.callsTo("/api/qualitygates/project_status")]) {
+    assert.equal(call.url.searchParams.has("branch"), false);
+  }
+  assert.equal(http.callsTo("/api/qualitygates/project_status")[0]!.url.searchParams.get("projectKey"), "verify");
+  assert.equal(e.original_still_present, null, "the targeted issue is gone from the verify analysis");
+  assert.deepEqual(e.new_security_issues.map((i) => [i.rule, i.file]), [["javascript:S5146", "src/greet.js"]]);
+});
+
 test("reanalyze reports a finding Sonar still flags and a failing gate", async () => {
   const { repo, commit } = makeRepo();
   const branchIssues = [{ key: "N", rule: FINDING.rule, component: `${PROJECT}:src/greet.js`, line: 2, type: "VULNERABILITY", status: "OPEN", message: "m" }];

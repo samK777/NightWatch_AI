@@ -24,6 +24,7 @@ export const ENV_KEYS = [
   "SONAR_TOKEN",
   "SONAR_ORGANIZATION",
   "SONAR_PROJECT_KEY",
+  "SONAR_VERIFY_PROJECT_KEY",
   "SONAR_SCANNER",
   "SONAR_TASK_TIMEOUT_MS",
   "GITHUB_TOKEN",
@@ -50,6 +51,11 @@ export interface SonarConfig {
   token: string | null;
   organization: string | null;
   projectKey: string | null;
+  /**
+   * Scratch project whose main branch receives each fix's re-analysis, for plans that only report main-branch
+   * results (SonarQube Cloud Free). Null: fixes are analysed as branches of projectKey.
+   */
+  verifyProjectKey?: string | null;
   scanner: string;
   taskTimeoutMs: number;
 }
@@ -132,6 +138,7 @@ export function loadAuditConfig(env: NodeJS.ProcessEnv = process.env): AuditConf
       token: opt(env, "SONAR_TOKEN"),
       organization: opt(env, "SONAR_ORGANIZATION"),
       projectKey: opt(env, "SONAR_PROJECT_KEY"),
+      verifyProjectKey: opt(env, "SONAR_VERIFY_PROJECT_KEY"),
       scanner: opt(env, "SONAR_SCANNER") ?? DEFAULTS.SONAR_SCANNER,
       taskTimeoutMs: positiveInt(env, "SONAR_TASK_TIMEOUT_MS", DEFAULTS.SONAR_TASK_TIMEOUT_MS),
     },
@@ -172,7 +179,7 @@ export function describeConfig(cfg: AuditConfig): string {
   const missing = missingForLiveSonar(cfg);
   const sonar =
     missing.length === 0
-      ? `sonar: live (${cfg.sonar.projectKey} on ${cfg.sonar.hostUrl})`
+      ? `sonar: live (${cfg.sonar.projectKey}${cfg.sonar.verifyProjectKey ? `, fixes verified in ${cfg.sonar.verifyProjectKey}` : ""} on ${cfg.sonar.hostUrl})`
       : `sonar: not configured (missing ${missing.join(", ")})`;
   const repo = cfg.github.repo ? `${cfg.github.repo.owner}/${cfg.github.repo.name}` : null;
   const prs =

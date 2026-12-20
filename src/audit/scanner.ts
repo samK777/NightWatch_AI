@@ -94,10 +94,12 @@ export function parseReportTask(text: string): ReportTask {
 
 /** Scanner -D options. The token is deliberately absent (see scannerEnv). */
 export function scannerArgs(cfg: SonarConfig, o: { branch: string; baseDir: string; workDir: string }): string[] {
+  // With a verify project the fix goes to that project's main branch, so no branch name is sent.
+  const verify = cfg.verifyProjectKey;
   const args = [
     `-Dsonar.host.url=${cfg.hostUrl}`,
-    `-Dsonar.projectKey=${cfg.projectKey ?? ""}`,
-    `-Dsonar.branch.name=${o.branch}`,
+    `-Dsonar.projectKey=${verify ?? cfg.projectKey ?? ""}`,
+    ...(verify ? [] : [`-Dsonar.branch.name=${o.branch}`]),
     `-Dsonar.projectBaseDir=${o.baseDir}`,
     `-Dsonar.working.directory=${o.workDir}`,
   ];
@@ -197,6 +199,10 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
   const git = deps.git ?? defaultRunGit;
   const run = deps.run ?? defaultRunCommand;
   const client = new SonarClient(cfg.sonar, deps.fetch);
+  // Where the fix's analysis lands: the verify project's main branch, or the fix branch of the real project.
+  const verifyKey = cfg.sonar.verifyProjectKey;
+  const fixClient = verifyKey ? new SonarClient({ ...cfg.sonar, projectKey: verifyKey }, deps.fetch) : client;
+  const fixBranch = verifyKey ? null : input.branch;
 
   let tip: string;
   try {
@@ -234,7 +240,7 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
     if (!existsSync(reportPath)) throw new SonarError("scan_failed", "scanner finished without writing report-task.txt");
     const report = parseReportTask(readFileSync(reportPath, "utf8"));
 
-    await waitForTask(client, report.ceTaskId, {
+    await waitForTask(fixClient, report.ceTaskId, {
       timeoutMs: cfg.sonar.taskTimeoutMs,
       intervalMs: deps.pollIntervalMs,
       sleep: deps.sleep,
@@ -243,8 +249,8 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
 
     const [base, branchIssues, gate] = await Promise.all([
       client.securityIssues(null),
-      client.securityIssues(input.branch),
-      client.qualityGate(input.branch),
+      fixClient.securityIssues(fixBranch),
+      fixClient.qualityGate(fixBranch),
     ]);
     return buildEvidence({
       finding: input.finding,
@@ -254,7 +260,7 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
       base,
       branchIssues,
       gate,
-      dashboardUrl: report.dashboardUrl ?? client.dashboardUrl(input.branch),
+      dashboardUrl: report.dashboardUrl ?? fixClient.dashboardUrl(fixBranch),
     });
   } finally {
     if (added) {

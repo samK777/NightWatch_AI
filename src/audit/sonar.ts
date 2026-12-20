@@ -171,7 +171,8 @@ export class SonarClient {
     return [...v, ...h];
   }
 
-  async qualityGate(branch: string): Promise<QualityGate> {
+  /** `branch` null means the project's main branch. */
+  async qualityGate(branch: string | null): Promise<QualityGate> {
     const ps = obj((await this.#get("api/qualitygates/project_status", { projectKey: this.#projectKey, branch })).projectStatus);
     const conditions = (Array.isArray(ps.conditions) ? ps.conditions : []).map((c): QualityGateCondition => {
       const o = obj(c);
@@ -185,10 +186,10 @@ export class SonarClient {
     return { status: gateStatus(ps.status), conditions };
   }
 
-  dashboardUrl(branch: string): string {
+  dashboardUrl(branch: string | null): string {
     const u = new URL(`${this.#cfg.hostUrl}/dashboard`);
     u.searchParams.set("id", this.#projectKey);
-    u.searchParams.set("branch", branch);
+    if (branch !== null) u.searchParams.set("branch", branch);
     return u.toString();
   }
 }
