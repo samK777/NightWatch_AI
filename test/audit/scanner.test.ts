@@ -75,7 +75,7 @@ function fakeScanner(result: Partial<CommandResult> = {}, calls: ScanCall[] = []
     const work = arg(args, "sonar.working.directory")!;
     if ((result.code ?? 0) === 0 && !result.timedOut) {
       mkdirSync(work, { recursive: true });
-      writeFileSync(join(work, "report-task.txt"), `projectKey=${PROJECT}\nceTaskId=T42\ndashboardUrl=https://sonarcloud.io/dashboard?id=proj&branch=fix%2FF1\n`);
+      writeFileSync(join(work, "report-task.txt"), `projectKey=${arg(args, "sonar.projectKey")}\nceTaskId=T42\ndashboardUrl=https://sonarcloud.io/dashboard?id=proj&branch=fix%2FF1\n`);
     }
     return { code: 0, output: "INFO: EXECUTION SUCCESS", timedOut: false, ...result };
   };
@@ -150,6 +150,8 @@ test("reanalyze scans the tested commit in a throwaway worktree and returns Sona
     dashboard_url: "https://sonarcloud.io/dashboard?id=proj&branch=fix%2FF1",
   });
   assert.equal(http.callsTo("/api/ce/task")[0]!.url.searchParams.get("id"), "T42");
+  assert.equal(http.callsTo("/api/project_analyses/search").length, 0);
+  assert.equal(http.callsTo("/api/qualitygates/project_status")[0]!.url.searchParams.get("branch"), "fix/F1");
 
   // Cleaned up: no temp folder left, only the main worktree registered, main still checked out.
   assert.deepEqual(readdirSync(root), []);
@@ -163,7 +165,8 @@ test("with a verify project the fix is scanned as that project's main branch and
   const base = [{ key: "B", rule: FINDING.rule, component: `${PROJECT}:src/greet.js`, line: 2, type: "VULNERABILITY", status: "OPEN", message: FINDING.message }];
   const added = [{ key: "V", rule: "javascript:S5146", component: "verify:src/greet.js", line: 1, type: "VULNERABILITY", status: "OPEN", message: "redirect" }];
   const http = new FakeHttp()
-    .on("GET", "/api/ce/task", { json: { task: { id: "T42", status: "SUCCESS" } } })
+    .on("GET", "/api/ce/task", { json: { task: { id: "T42", status: "SUCCESS", componentKey: "verify", analysisId: "A42" } } })
+    .on("GET", "/api/project_analyses/search", { json: { analyses: [{ key: "A42", revision: commit }] } })
     .on("GET", "/api/issues/search", (c) => {
       const issues = c.url.searchParams.get("componentKeys") === "verify" ? added : base;
       return { json: { paging: { total: issues.length }, issues } };
@@ -184,9 +187,82 @@ test("with a verify project the fix is scanned as that project's main branch and
   for (const call of [...http.callsTo("/api/issues/search"), ...http.callsTo("/api/qualitygates/project_status")]) {
     assert.equal(call.url.searchParams.has("branch"), false);
   }
-  assert.equal(http.callsTo("/api/qualitygates/project_status")[0]!.url.searchParams.get("projectKey"), "verify");
+  assert.equal(http.callsTo("/api/qualitygates/project_status")[0]!.url.search, "?analysisId=A42");
+  const checks = http.callsTo("/api/project_analyses/search");
+  assert.equal(checks.length, 2);
+  for (const check of checks) {
+    assert.equal(check.url.searchParams.get("project"), "verify");
+    assert.equal(check.url.searchParams.get("ps"), "1");
+  }
+  assert.equal(http.calls.at(-1), checks[1]);
   assert.equal(e.original_still_present, null, "the targeted issue is gone from the verify analysis");
   assert.deepEqual(e.new_security_issues.map((i) => [i.rule, i.file]), [["javascript:S5146", "src/greet.js"]]);
+});
+
+const scratch = { ...cfg, sonar: { ...cfg.sonar, verifyProjectKey: "verify" } };
+const task = { id: "T42", status: "SUCCESS", componentKey: "verify", analysisId: "A42" };
+const latestPath = "/api/project_analyses/search";
+
+function scratchHttp(): FakeHttp {
+  return fakeSonar()
+    .on("GET", "/api/ce/task", { json: { task } })
+    .on("GET", latestPath, { json: { analyses: [{ key: task.analysisId }] } });
+}
+
+test("scratch must differ from the baseline, including programmatic config before any git or scan", async () => {
+  assert.throws(() => loadAuditConfig({ SONAR_PROJECT_KEY: PROJECT, SONAR_VERIFY_PROJECT_KEY: ` ${PROJECT} ` }), /must differ/);
+  const invalid = { ...cfg, sonar: { ...cfg.sonar, verifyProjectKey: PROJECT } };
+  await assert.rejects(
+    reanalyze({ repoDir: "unused", finding: FINDING, branch: "fix/F1", commit: "abc" }, invalid, { git: () => assert.fail() }),
+    (e: unknown) => e instanceof SonarError && e.kind === "not_configured" && /must differ/.test(e.message),
+  );
+  assert.throws(() => scannerArgs(invalid.sonar, { branch: "fix/F1", baseDir: "", workDir: "" }), /must differ/);
+  assert.throws(() => parseReportTask("ceTaskId=T42\nprojectKey=other", "verify"), /different verify project/);
+});
+
+test("scratch refuses wrong or missing task, project, analysis or revision before reading issues", async () => {
+  const { repo, commit } = makeRepo();
+  const input = { repoDir: repo, finding: FINDING, branch: "fix/F1", commit };
+  for (const http of [
+    ...[{ id: "other" }, { id: null }, { componentKey: PROJECT }, { analysisId: null }, { analysisId: " " }].map((fields) =>
+      scratchHttp().on("GET", "/api/ce/task", { json: { task: { ...task, ...fields } } }),
+    ),
+    ...[[], [{ key: "other" }], [{ key: "A42", revision: "wrong" }]].map((analyses) =>
+      scratchHttp().on("GET", latestPath, { json: { analyses } }),
+    ),
+  ]) {
+    await assert.rejects(reanalyze(input, scratch, { fetch: http.fetch, run: fakeScanner() }),
+      (e: unknown) => e instanceof SonarError && e.kind === "task_failed");
+    assert.equal(http.callsTo("/api/issues/search").length, 0);
+  }
+});
+
+test("a scratch queue holds through the final check, releases on interference and does not block other projects", async () => {
+  const { repo, commit } = makeRepo();
+  const input = { repoDir: repo, finding: FINDING, branch: "fix/F1", commit };
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => { release = resolve; });
+  let notify!: () => void;
+  const checking = new Promise<void>((resolve) => { notify = resolve; });
+  let reads = 0;
+  const firstHttp = scratchHttp().on("GET", latestPath, async () => {
+    if (++reads === 1) return { json: { analyses: [{ key: "A42" }] } };
+    notify();
+    await paused;
+    return { json: { analyses: [{ key: "foreign" }] } };
+  });
+  const first = reanalyze(input, scratch, { fetch: firstHttp.fetch, run: fakeScanner() });
+  await checking;
+  const calls: ScanCall[] = [];
+  const second = reanalyze(input, scratch, { fetch: scratchHttp().fetch, run: fakeScanner({}, calls) });
+  const other = { ...scratch, sonar: { ...scratch.sonar, verifyProjectKey: "independent" } };
+  const otherHttp = scratchHttp().on("GET", "/api/ce/task", { json: { task: { ...task, componentKey: "independent" } } });
+  await reanalyze(input, other, { fetch: otherHttp.fetch, run: fakeScanner() });
+  assert.equal(calls.length, 0);
+  release();
+  await assert.rejects(first, /cannot confirm latest analysis/);
+  await second;
+  assert.equal(calls.length, 1);
 });
 
 test("reanalyze reports a finding Sonar still flags and a failing gate", async () => {

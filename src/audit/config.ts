@@ -134,15 +134,24 @@ export function parseRepo(value: string): GitHubRepo {
   return { owner: m[1] as string, name: m[2] as string };
 }
 
+export function sameSonarProject(projectKey?: string | null, verifyKey?: string | null): boolean {
+  return !!verifyKey && verifyKey.trim() === projectKey?.trim();
+}
+
 export function loadAuditConfig(env: NodeJS.ProcessEnv = process.env): AuditConfig {
   const repo = opt(env, "GITHUB_REPO");
+  const projectKey = opt(env, "SONAR_PROJECT_KEY");
+  const verifyProjectKey = opt(env, "SONAR_VERIFY_PROJECT_KEY");
+  if (sameSonarProject(projectKey, verifyProjectKey)) {
+    throw new ConfigError("SONAR_VERIFY_PROJECT_KEY", "must differ from SONAR_PROJECT_KEY");
+  }
   return {
     sonar: {
       hostUrl: httpUrl(env, "SONAR_HOST_URL", DEFAULTS.SONAR_HOST_URL),
       token: opt(env, "SONAR_TOKEN"),
       organization: opt(env, "SONAR_ORGANIZATION"),
-      projectKey: opt(env, "SONAR_PROJECT_KEY"),
-      verifyProjectKey: opt(env, "SONAR_VERIFY_PROJECT_KEY"),
+      projectKey,
+      verifyProjectKey,
       scanner: opt(env, "SONAR_SCANNER") ?? DEFAULTS.SONAR_SCANNER,
       taskTimeoutMs: positiveInt(env, "SONAR_TASK_TIMEOUT_MS", DEFAULTS.SONAR_TASK_TIMEOUT_MS),
     },
