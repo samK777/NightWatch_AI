@@ -57,7 +57,20 @@ export const NIGHT_SHIFT_CLI_OPTIONS = {
   "poll-interval-ms": { type: "string" },
   "max-hours": { type: "string" },
   heartbeat: { type: "string" },
+  /**
+   * Start even though live SonarCloud re-analysis cannot run (no token / organization / project / scanner). Off by
+   * default: every audited finding is then `blocked` -> needs_human (terminal), and the PR step is never reached.
+   * Meant for supervised drills (kill / hang / soak tests) with a throwaway --state, never for a real night.
+   */
+  "allow-blocked-audit": { type: "boolean" },
+  /** Work on at most N findings per pass (single pass: the first N queue records; --loop: the first N eligible per poll). */
+  "max-findings": { type: "string" },
 } as const;
+
+/** The first `max` items, or all of them when no limit is set. */
+export function capFindings<T>(items: readonly T[], max: number | undefined): T[] {
+  return max === undefined ? [...items] : items.slice(0, max);
+}
 
 /** Settings the runner may print: labels whose values are paths, refs, names or numbers, never commands or tokens. */
 export const PRINTABLE_SETTINGS: ReadonlySet<string> = new Set([
@@ -102,6 +115,8 @@ export interface ResolvedConfig {
   options: OmegaOptions | null;
   /** Everything that must be fixed before a real run. */
   problems: string[];
+  /** Accepted risks the run should print (e.g. Sonar not configured under --allow-blocked-audit). */
+  warnings: string[];
   /** Non-secret settings for the report header. */
   settings: [string, string][];
 }
@@ -142,6 +157,7 @@ const list = (flag: string[] | undefined, envValue: string | undefined): string[
  */
 export function resolveNightShiftConfig(flags: NightShiftFlags, env: NodeJS.ProcessEnv, cwd: string = process.cwd()): ResolvedConfig {
   const problems: string[] = [];
+  const warnings: string[] = [];
   const settings: [string, string][] = [];
   const str = (flag: keyof typeof ENV_FOR_FLAG): string | undefined => {
     const f = flags[flag];
@@ -235,11 +251,18 @@ export function resolveNightShiftConfig(flags: NightShiftFlags, env: NodeJS.Proc
   } catch (e) {
     problems.push(e instanceof ConfigError ? e.message : String(e));
   }
+  const allowBlockedAudit = flags["allow-blocked-audit"] === true;
   if (auditConfig) {
     const missing = missingForLiveSonar(auditConfig);
-    if (missing.length > 0) problems.push(`SonarCloud settings missing: ${missing.join(", ")} (set them in .env or the environment)`);
     const scanner = findExecutable(auditConfig.sonar.scanner, env);
-    if (!scanner) problems.push(`SonarCloud scanner "${auditConfig.sonar.scanner}" not found: install @sonar/scan (npm install) or set SONAR_SCANNER to its absolute path`);
+    const sonarProblems: string[] = [];
+    if (missing.length > 0) sonarProblems.push(`SonarCloud settings missing: ${missing.join(", ")} (set them in .env or the environment)`);
+    if (!scanner) sonarProblems.push(`SonarCloud scanner "${auditConfig.sonar.scanner}" not found: install @sonar/scan (npm install) or set SONAR_SCANNER to its absolute path`);
+    if (allowBlockedAudit) {
+      for (const p of sonarProblems) warnings.push(`${p}; --allow-blocked-audit: every audit will be blocked (needs_human), no PR step`);
+    } else {
+      problems.push(...sonarProblems);
+    }
     settings.push(["sonar host", auditConfig.sonar.hostUrl], ["sonar project", auditConfig.sonar.projectKey ?? "(missing)"], ["scanner", scanner ?? "(not found)"]);
   }
 
@@ -259,7 +282,7 @@ export function resolveNightShiftConfig(flags: NightShiftFlags, env: NodeJS.Proc
           remediation: { fixer, sandbox, ...(entryPoints.length > 0 ? { validator: { entryPoints } } : {}) },
           audit: { repoDir: target, config: auditConfig },
         };
-  return { options, problems, settings };
+  return { options, problems, warnings, settings };
 }
 
 export interface NightShiftReport {

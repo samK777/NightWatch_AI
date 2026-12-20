@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadAuditConfig } from "../src/audit/config.ts";
-import { exitCodeFor, formatReport, resolveNightShiftConfig, runNightShift, writeSummary } from "../src/nightshift.ts";
+import { capFindings, exitCodeFor, formatReport, resolveNightShiftConfig, runNightShift, writeSummary } from "../src/nightshift.ts";
 import type { OmegaSummary } from "../src/omega.ts";
 import { standIns } from "./fixtures/omega-standins.ts";
 
@@ -110,6 +110,35 @@ test("every unsafe or incomplete setting is reported together and no options are
     assert.equal(r.options, null, name);
     assert.ok(r.problems.some((p) => re.test(p)), `${name}: ${r.problems.join(" | ")}`);
   }
+});
+
+test("capFindings keeps the first N in queue order, or everything without a limit", () => {
+  assert.deepEqual(capFindings(["a", "b", "c"], 1), ["a"]);
+  assert.deepEqual(capFindings(["a", "b"], 5), ["a", "b"]);
+  assert.deepEqual(capFindings(["a", "b"], undefined), ["a", "b"]);
+});
+
+test("--allow-blocked-audit starts without Sonar settings or scanner, as a printed warning instead of a problem", () => {
+  const { cwd, env } = world();
+  const bare = { ...env, SONAR_TOKEN: "", SONAR_ORGANIZATION: "", PATH: "/nonexistent" };
+  const refused = resolveNightShiftConfig({}, bare, cwd);
+  assert.equal(refused.options, null);
+  assert.deepEqual(refused.warnings, []);
+  const allowed = resolveNightShiftConfig({ "allow-blocked-audit": true }, bare, cwd);
+  assert.deepEqual(allowed.problems, []);
+  assert.ok(allowed.options);
+  assert.equal(allowed.options.audit.config.sonar.token, null);
+  assert.equal(allowed.warnings.length, 2);
+  assert.ok(allowed.warnings.every((w) => /--allow-blocked-audit: every audit will be blocked/.test(w)), allowed.warnings.join(" | "));
+  assert.ok(allowed.warnings.some((w) => /SONAR_TOKEN, SONAR_ORGANIZATION/.test(w)));
+  // The flag only waives Sonar: any other problem still refuses the run.
+  const other = resolveNightShiftConfig({ "allow-blocked-audit": true }, { ...bare, NIGHTWATCH_SANDBOX_IMAGE: "" }, cwd);
+  assert.equal(other.options, null);
+  assert.ok(other.problems.some((p) => /sandbox image/.test(p)));
+  // With complete settings the flag changes nothing.
+  const full = resolveNightShiftConfig({ "allow-blocked-audit": true }, env, cwd);
+  assert.deepEqual(full.warnings, []);
+  assert.ok(full.options);
 });
 
 test("a scanner installed in the project's node_modules is picked by absolute path when SONAR_SCANNER is unset", () => {

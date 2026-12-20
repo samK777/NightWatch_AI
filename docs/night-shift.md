@@ -83,6 +83,8 @@ usage, input or settings (nothing was run).
 | `--poll-interval-ms` | | `600000` (10 min) | Time between polls. |
 | `--max-hours` | | none (until a signal) | Stop after this many hours, write the report, exit 0. |
 | `--heartbeat <file>` | `NW_HEARTBEAT_FILE` | `.night-shift/heartbeat.json` | Heartbeat file (folder under the working directory or the temp folder). |
+| `--max-findings N` | | none | Work on at most N findings per pass: single pass, the first N records of the queue; `--loop`, the first N eligible (non-terminal) findings of each poll. Caps model spend. |
+| `--allow-blocked-audit` | | off | Start even when the SonarCloud settings or the scanner are missing. Every audit then ends `blocked` and the finding goes to `needs_human` (terminal). The PR step is never reached. A warning is printed at start. Use it only for supervised drills (kill, hang, soak) with a throwaway `--state`, never for a real night. Every other setting is still checked. |
 
 * **Never exits on an empty queue.** Each poll re-fetches SonarCloud (or re-reads the file), skips findings whose
   saved state is terminal (`pr_opened`, `needs_human`, `skipped`, or `discarded` with no attempts left) and gives the

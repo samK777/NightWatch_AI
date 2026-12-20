@@ -30,6 +30,7 @@ import { DEFAULT_HEARTBEAT_FILE, DEFAULT_POLL_INTERVAL_MS, Heartbeat, runLoop } 
 import type { NightShiftReport } from "../src/nightshift.ts";
 import {
   NIGHT_SHIFT_CLI_OPTIONS,
+  capFindings,
   exitCodeFor,
   formatReport,
   printableSettings,
@@ -44,7 +45,7 @@ import { resolveAllowedDir } from "../src/paths.ts";
 import { oneLine, redact } from "../src/runlog.ts";
 
 const USAGE =
-  "usage: npm run night-shift -- (--findings <file.json> | --from-sonar <projectKey>) [--loop] [--poll-interval-ms N] [--max-hours H] [--heartbeat FILE] [--run-id ID] [--hunt-only] [--dry-run] (see docs/night-shift.md)";
+  "usage: npm run night-shift -- (--findings <file.json> | --from-sonar <projectKey>) [--loop] [--poll-interval-ms N] [--max-hours H] [--heartbeat FILE] [--run-id ID] [--hunt-only] [--dry-run] [--max-findings N] [--allow-blocked-audit] (see docs/night-shift.md)";
 const FIXERS = ["tirion", "standin-break-test", "standin-edit-test"] as const;
 /** How long a stop signal waits for the finding in flight before the report is written and the process exits. */
 const SHUTDOWN_GRACE_MS = 20_000;
@@ -113,8 +114,9 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const { options: checked, problems, settings } = resolveNightShiftConfig(values, process.env);
+  const { options: checked, problems, warnings, settings } = resolveNightShiftConfig(values, process.env);
   for (const line of printableSettings(settings, process.env)) say(`# ${line}`);
+  for (const w of warnings) warn(`warning: ${w}`);
 
   if (values["dry-run"]) {
     let records: unknown[];
@@ -144,6 +146,7 @@ async function main(): Promise<number> {
   if (!(FIXERS as readonly string[]).includes(fixerChoice)) throw new UsageError(`--fixer must be one of: ${FIXERS.join(", ")}`);
   const pollIntervalMs = positiveNumber("poll-interval-ms", values["poll-interval-ms"], DEFAULT_POLL_INTERVAL_MS, true) as number;
   const maxHours = positiveNumber("max-hours", values["max-hours"], undefined, false);
+  const maxFindings = positiveNumber("max-findings", values["max-findings"], undefined, true);
   const runId = checked.runId ?? `night-${new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-")}`;
   const auditConfig = checked.audit.config;
   const base: OmegaOptions = {
@@ -217,7 +220,9 @@ async function main(): Promise<number> {
         pollIntervalMs,
         ...(maxHours === undefined ? {} : { maxHours }),
         poll,
-        work: async (findings) => {
+        work: async (eligible) => {
+          const findings = capFindings(eligible, maxFindings);
+          if (findings.length < eligible.length) say(`# --max-findings ${maxFindings}: working on ${findings.length} of ${eligible.length} eligible finding(s) this poll`);
           const sum = await runOmega(findings, opts);
           for (const o of sum.outcomes) say(`${o.finding_id}: ${o.disposition}${o.status ? ` (${o.status})` : ""}${o.error ? ` - ${o.error}` : ""}`);
           if (sum.report) say(sum.report.headline);
@@ -232,7 +237,9 @@ async function main(): Promise<number> {
       return 0;
     }
 
-    const records = await poll();
+    const all = await poll();
+    const records = capFindings(all, maxFindings);
+    if (records.length < all.length) say(`# --max-findings ${maxFindings}: working on the first ${records.length} of ${all.length} queued record(s)`);
     const report = await runNightShiftRecords(records, source, opts);
     printReport(report, runsDir);
     if (report.omega.report) {
