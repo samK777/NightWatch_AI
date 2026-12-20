@@ -7,7 +7,8 @@ import { join } from "node:path";
 import type { FetchLike } from "../src/audit/http.ts";
 import { parseEffort } from "../src/ingest.ts";
 import type { FindingRecord } from "../src/contracts.ts";
-import { backoffDelay, formatHunt, hunt, isProjectKey, isTransient, sortFindings, writeQueue } from "../src/hunter.ts";
+import { assertUsableHunt, backoffDelay, formatHunt, hunt, isProjectKey, isTransient, sortFindings, writeQueue } from "../src/hunter.ts";
+import type { HuntResult } from "../src/hunter.ts";
 import { HttpError } from "../src/audit/http.ts";
 import { FakeHttp } from "./audit/fake-http.ts";
 
@@ -172,6 +173,24 @@ test("an endpoint that keeps failing is logged after the last retry and the rest
   for (const c of http.calls) assert.equal(c.headers.authorization, `Bearer ${SECRET}`);
   const text = [...logs, ...r.errors, ...formatHunt(r), JSON.stringify(r)].join("\n");
   assert.ok(!text.includes(SECRET), "the token never reaches a log line, error or the saved queue");
+});
+
+test("incomplete live hunts are rejected even when one endpoint returned findings", async () => {
+  const partial: HuntResult = {
+    project_key: KEY, host_url: "https://sonar.test", fetched_at: new Date(0).toISOString(), complete: false,
+    errors: ["GET api/issues/search page 1 failed"], fetched: { vulnerabilities: 0, hotspots: 1 },
+    queue: [], rejected: [], rewrittenKeys: [], notes: [],
+  };
+  assert.throws(() => assertUsableHunt(partial), /incomplete.*partial queue/i);
+});
+
+test("all rejected live findings are rejected before Omega can start", () => {
+  const rejected: HuntResult = {
+    project_key: KEY, host_url: "https://sonar.test", fetched_at: new Date(0).toISOString(), complete: true,
+    errors: [], fetched: { vulnerabilities: 1, hotspots: 0 }, queue: [],
+    rejected: [{ index: 0, key: "bad", reason: "unsupported record" }], rewrittenKeys: [], notes: [],
+  };
+  assert.throws(() => assertUsableHunt(rejected), /all 1 fetched.*rejected.*Omega will not start/i);
 });
 
 test("a client error (401) is not retried", async () => {
