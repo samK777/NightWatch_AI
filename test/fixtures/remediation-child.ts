@@ -58,7 +58,7 @@ const opts: RemediationOptions = {
       };
     },
     fix: async (finding) => {
-      const { worktree } = prepareCleanBranch(fixer, finding.key);
+      const { worktree } = prepareCleanBranch(fixer, finding.key, args.runId);
       writeFileSync(join(worktree, "partial.txt"), "half-done work from the killed run\n");
       execFileSync(GIT, ["-C", worktree, "add", "-A"], { env: safeEnv() });
       execFileSync(GIT, ["-C", worktree, "commit", "-q", "-m", "partial"], { env: safeEnv() });
