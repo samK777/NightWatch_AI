@@ -72,7 +72,12 @@ test("network failures and non-JSON bodies become HttpError with status null", a
 test("a request that outlives its timeout is aborted", async () => {
   const slow = (_url: string, init?: RequestInit): Promise<Response> =>
     new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      // AbortSignal.timeout() is intentionally unref'ed; keep this mocked request alive until abort.
+      const keepAlive = setTimeout(() => {}, 1_000);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(keepAlive);
+        reject(init.signal?.reason);
+      }, { once: true });
     });
   await assert.rejects(requestJson(slow, BASE, "x", { timeoutMs: 20 }), (e: unknown) => e instanceof HttpError && /TimeoutError/.test(e.message));
 });
