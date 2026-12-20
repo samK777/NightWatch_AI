@@ -12,6 +12,8 @@ import { accessSync, constants, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 
+export const DEFAULT_STATE_DIR = ".nightwatch/state";
+
 /**
  * Absolute path of an executable: `command` itself when it contains a slash, else the first match in the
  * absolute directories of `env.PATH`. Null when nothing executable is found.

@@ -16,7 +16,7 @@ import type { IngestResult } from "./ingest.ts";
 import { ingestRecords, readFindingsFile } from "./ingest.ts";
 import type { OmegaOptions, OmegaSummary } from "./omega.ts";
 import { runOmega } from "./omega.ts";
-import { UnsafePathError, findExecutable, isSafeId, resolveAllowedDir, resolveInside } from "./paths.ts";
+import { DEFAULT_STATE_DIR, UnsafePathError, findExecutable, isSafeId, resolveAllowedDir, resolveInside } from "./paths.ts";
 import { oneLine, redact } from "./runlog.ts";
 import type { SandboxConfig } from "./sandbox.ts";
 import { DEFAULT_LIMITS } from "./sandbox.ts";
@@ -135,7 +135,7 @@ export interface ResolvedConfig {
 const DEFAULTS = {
   baseRef: "origin/main",
   worktrees: ".nightwatch/worktrees",
-  state: ".nightwatch/state",
+  state: DEFAULT_STATE_DIR,
   runs: "runs",
   testCommand: "npm test",
   tirionTimeoutMs: 600_000,

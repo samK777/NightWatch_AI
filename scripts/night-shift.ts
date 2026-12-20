@@ -43,7 +43,7 @@ import {
 } from "../src/nightshift.ts";
 import type { OmegaOptions } from "../src/omega.ts";
 import { runOmega } from "../src/omega.ts";
-import { resolveTirion, resolveAllowedDir } from "../src/paths.ts";
+import { DEFAULT_STATE_DIR, resolveTirion, resolveAllowedDir } from "../src/paths.ts";
 import { oneLine, redact } from "../src/runlog.ts";
 
 const USAGE =
@@ -80,7 +80,7 @@ async function liveQueue(projectKey: string, env: NodeJS.ProcessEnv): Promise<Hu
 }
 
 function defaultStateDir(flag: string | undefined, env: NodeJS.ProcessEnv): string {
-  return resolveAllowedDir(flag ?? env.NIGHTWATCH_STATE_DIR?.trim() ?? ".nightwatch/state");
+  return resolveAllowedDir(flag?.trim() || env.NIGHTWATCH_STATE_DIR?.trim() || DEFAULT_STATE_DIR);
 }
 
 function printReport(report: NightShiftReport, runsDir: string): void {

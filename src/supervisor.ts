@@ -22,14 +22,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { IN_FLIGHT_STATUSES } from "./contracts.ts";
-import { assertSafeId, findExecutable, isSafeId, resolveAllowedDir, resolveInside, safeEnv } from "./paths.ts";
+import { DEFAULT_STATE_DIR, assertSafeId, findExecutable, isSafeId, resolveAllowedDir, resolveInside, safeEnv } from "./paths.ts";
 import { readFindingState, statePath, writeJsonAtomic } from "./remediation.ts";
 import { RunLog } from "./runlog.ts";
 
 export const DEFAULT_SCRIPT = "scripts/night-shift.ts";
 export const DEFAULT_HEARTBEAT_FILE = ".night-shift/heartbeat.json";
-/** The runner's own default (src/nightshift.ts), so both read the same folder when --state is not given. */
-export const DEFAULT_STATE_DIR = ".nightwatch/state";
+export { DEFAULT_STATE_DIR };
 export const DEFAULT_RUNS_DIR = "runs";
 export const CAFFEINATE_BIN = "/usr/bin/caffeinate";
 export const SUPERVISOR_STATE_FILE = "supervisor.json";
