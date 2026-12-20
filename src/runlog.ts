@@ -49,6 +49,8 @@ export const RUN_LOG_FIELDS = [
 export const REDACTED = "[REDACTED]";
 const SECRET_NAME_RE = /(_TOKEN|_KEY|_SECRET)$/;
 const ALWAYS_SECRET = new Set(["SONAR_TOKEN", "GITHUB_TOKEN"]);
+/** Names that match SECRET_NAME_RE but hold public identifiers (a SonarCloud project key is in every issue URL). */
+const NEVER_SECRET = new Set(["SONAR_PROJECT_KEY"]);
 const MIN_SECRET_LENGTH = 8;
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${REDACTED}`],
@@ -61,7 +63,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
 export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
   const values = new Set<string>();
   for (const [name, value] of Object.entries(env)) {
-    if (!value || value.length < MIN_SECRET_LENGTH) continue;
+    if (!value || value.length < MIN_SECRET_LENGTH || NEVER_SECRET.has(name)) continue;
     if (ALWAYS_SECRET.has(name) || SECRET_NAME_RE.test(name.toUpperCase())) values.add(value);
   }
   return [...values].sort((a, b) => b.length - a.length);
