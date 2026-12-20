@@ -10,11 +10,31 @@ npm run supervise -- --watchdog-ms 300000 -- --loop --from-sonar <project-key> -
 
 Everything after the second `--` goes to the runner unchanged. Supervisor options are listed in
 `scripts/supervisor.ts`. State and run-log folders come from the runner's `--state` and `--runs`, else
-`NIGHTWATCH_STATE_DIR` / `NIGHTWATCH_RUNS_DIR`, else `.nightwatch/state` and `runs`. That is the runner's own order,
-so both read the same folders. The heartbeat file is the supervisor's `--heartbeat`, else the runner's `--heartbeat`,
+`NIGHTWATCH_STATE_DIR` / `NIGHTWATCH_RUNS_DIR` in the environment, then the runner's `--dotenv FILE`
+(default `.env`, fills missing or blank variables), else `.nightwatch/state` and `runs`. The supervisor pins
+both absolute paths in the child environment across restarts; restart the supervisor to pick up path changes.
+Other dotenv entries are not injected into Node's startup environment. The heartbeat file is the supervisor's `--heartbeat`, else the runner's `--heartbeat`,
 else `.night-shift/heartbeat.json`. If both heartbeat flags are supplied they must resolve to the same file.
 
 For `--loop --max-hours H`, the supervisor saves an absolute `deadline_ms` in `supervisor.json` before launch and passes it as `NW_DEADLINE_MS`. Downtime and backoff count toward the limit. Resuming the same run never renews its budget, even if H changes. An expired run exits successfully without spawning. Use `--new-run` without a fixed run ID, or choose a different ID, for a fresh budget. At the deadline the supervisor requests shutdown, not a crash restart; the runner stops dispatching findings, retries, audits and PRs. Once the leader exits, remaining members of its detached process group are killed.
+
+## One owner per state directory
+
+Use a local filesystem with working SQLite file locks and a separate heartbeat path for each independent
+state directory. Before recovery or launch the supervisor takes an exclusive transaction on
+`<stateDir>/supervisor.lock.sqlite` and rechecks the state it read. A competing start fails without
+signalling the owner or writing its state, even during backoff or with `--new-run`. The OS releases
+the lock on process death. **Never delete or replace the lock file**; its presence is normal when idle.
+This coordinates updated supervisors, not direct runner invocations or older supervisors; stop those first.
+
+If the saved runner and its group are gone, recovery proceeds. A live runner can be stopped automatically
+only when its group exists and a fresh, non-future heartbeat matches both the saved PID and saved run ID.
+The supervisor waits for exit after SIGTERM and, if needed, SIGKILL. A conflicting live heartbeat, uncertain
+ownership or an unconfirmed exit blocks launch. Retry when a valid heartbeat arrives. If this persists,
+stop automatic restarts, inspect the recorded PID and group and verify no runner remains before repairing
+`supervisor.json`. A `launching: true` record means the supervisor died between recording intent and
+publishing the PID; verify there is no runner, then remove that field and set `child_pid` to `null`,
+retaining the run ID and deadline. Do not signal a process based only on a saved PID.
 
 ## What it does
 

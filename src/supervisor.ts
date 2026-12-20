@@ -21,6 +21,8 @@ import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { loadDotEnv } from "./audit/config.ts";
 import { IN_FLIGHT_STATUSES } from "./contracts.ts";
 import { DEFAULT_STATE_DIR, assertSafeId, findExecutable, isSafeId, resolveAllowedDir, resolveInside, safeEnv } from "./paths.ts";
 import { readFindingState, statePath, writeJsonAtomic } from "./remediation.ts";
@@ -116,7 +118,8 @@ function isAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
+    if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw new Error("cannot verify runner liveness; refusing to start");
   }
 }
 
@@ -177,6 +180,10 @@ export class Supervisor {
   readonly script: string;
   readonly childArgs: readonly string[];
   #state: SupervisorState;
+  readonly #saved: SupervisorState | null;
+  #started = false;
+  #active = false;
+  #rejectStopped: (error: unknown) => void = () => {};
   readonly #log: RunLog;
   readonly #o: Required<Pick<SupervisorOptions, "watchdogMs" | "checkMs" | "restartDelayMs" | "maxBackoffMs" | "rapidMs" | "stopTimeoutMs" | "crashLoopLimit">>;
   readonly #caffeinate: string | false;
@@ -198,13 +205,22 @@ export class Supervisor {
   constructor(options: SupervisorOptions = {}) {
     this.childArgs = [...(options.childArgs ?? [])];
     this.#now = options.now ?? (() => new Date());
-    this.#env = options.env ?? process.env;
+    this.#env = { ...(options.env ?? process.env) };
     this.#output = options.output;
     this.script = allowedFile(options.script ?? DEFAULT_SCRIPT);
-    // Same resolution order as the runner (flag > environment > default), so supervisor and runner never disagree.
-    const fromEnv = (name: string): string | undefined => this.#env[name]?.trim() || undefined;
-    this.stateDir = resolveAllowedDir(options.stateDir ?? optionValue(this.childArgs, "state") ?? fromEnv("NIGHTWATCH_STATE_DIR") ?? DEFAULT_STATE_DIR);
-    this.runsDir = resolveAllowedDir(options.runsDir ?? optionValue(this.childArgs, "runs") ?? fromEnv("NIGHTWATCH_RUNS_DIR") ?? DEFAULT_RUNS_DIR);
+    // Never promote arbitrary dotenv entries (notably NODE_OPTIONS) into the spawned Node environment.
+    const config = { ...this.#env };
+    loadDotEnv(optionValue(this.childArgs, "dotenv") ?? ".env", config);
+    const fromEnv = (name: string): string | undefined => config[name]?.trim() || undefined;
+    const directory = (name: string, override: string | undefined, fallback: string): string => {
+      const flag = optionValue(this.childArgs, name)?.trim();
+      if (flag && override !== undefined && resolveAllowedDir(flag) !== resolveAllowedDir(override)) {
+        throw new RangeError(`supervisor directory differs from the runner's --${name}`);
+      }
+      return resolveAllowedDir(override ?? (flag || fromEnv(`NIGHTWATCH_${name.toUpperCase()}_DIR`) || fallback));
+    };
+    this.stateDir = directory("state", options.stateDir, DEFAULT_STATE_DIR);
+    this.runsDir = directory("runs", options.runsDir, DEFAULT_RUNS_DIR);
     // The runner prefers its own --heartbeat over NW_HEARTBEAT_FILE, so the watchdog must watch that file too.
     const childHeartbeat = optionValue(this.childArgs, "heartbeat");
     this.heartbeatFile = allowedFile(options.heartbeatFile ?? childHeartbeat ?? DEFAULT_HEARTBEAT_FILE);
@@ -230,6 +246,7 @@ export class Supervisor {
     this.#caffeinate = options.caffeinate === undefined ? defaultCaffeinate : options.caffeinate;
 
     const saved = this.#readState();
+    this.#saved = structuredClone(saved);
     const childRunId = optionValue(this.childArgs, "run-id");
     if (options.runId && childRunId && options.runId !== childRunId) {
       throw new RangeError(`--run-id ${options.runId} differs from the runner's --run-id ${childRunId}`);
@@ -250,8 +267,9 @@ export class Supervisor {
       this.#state.deadline_ms ??= cutoff;
     }
     this.#log = new RunLog({ dir: this.runsDir, runId: this.runId, now: this.#now, env: this.#env });
-    this.#stopped = new Promise((resolve) => {
+    this.#stopped = new Promise((resolve, reject) => {
       this.#resolveStopped = resolve;
+      this.#rejectStopped = reject;
     });
   }
 
@@ -267,16 +285,34 @@ export class Supervisor {
 
   /** Starts the runner; the promise resolves once stop() has finished. */
   async start(): Promise<void> {
-    await this.#reapOrphan();
-    this.#write("start", `supervisor started (pid ${process.pid}, restarts so far ${this.#state.restarts})`);
-    if (this.#stopping) return this.#stopped;
-    if (this.#state.deadline_ms !== null) {
-      // Do not launch a bounded run without durable evidence of its original cutoff.
-      writeJsonAtomic(this.statePath, this.#state);
+    if (this.#started || this.#stopping) throw new Error("supervisor already started or stopped");
+    this.#started = true;
+    mkdirSync(this.stateDir, { recursive: true });
+    // A kernel-backed lock: no PID-file check/unlink race or stale lock after SIGKILL.
+    // Never unlink this database: a new inode would let another supervisor lock it too.
+    const lock = new DatabaseSync(resolveInside(this.stateDir, "supervisor.lock.sqlite"));
+    try {
+      try {
+        lock.exec("BEGIN EXCLUSIVE");
+      } catch {
+        throw new Error("cannot acquire supervisor lock; another supervisor may be running");
+      }
+      if (JSON.stringify(this.#readState()) !== JSON.stringify(this.#saved)) {
+        throw new Error("supervisor state changed before lock acquisition; retry with a new supervisor");
+      }
+      await this.#reapOrphan();
+      if (this.#stopping) return;
+      this.#active = true;
+      this.#write("start", `supervisor started (pid ${process.pid}, restarts so far ${this.#state.restarts})`);
       this.#armDeadline();
+      this.#spawnChild();
+      await this.#stopped;
+    } finally {
+      this.#active = false;
+      if (this.#deadlineTimer) clearTimeout(this.#deadlineTimer);
+      lock.close();
+      this.#resolveStopped();
     }
-    this.#spawnChild();
-    return this.#stopped;
   }
 
   #armDeadline(): void {
@@ -292,6 +328,10 @@ export class Supervisor {
 
   /** Hard stop: SIGTERM to the runner, SIGKILL to its group after stopTimeoutMs, no restart. */
   async stop(reason = "stop requested"): Promise<void> {
+    if (!this.#active) {
+      this.#stopping = true;
+      return;
+    }
     if (this.#stopping) return this.#stopped;
     this.#stopping = true;
     if (this.#deadlineTimer) clearTimeout(this.#deadlineTimer);
@@ -324,8 +364,17 @@ export class Supervisor {
   }
 
   #readState(): SupervisorState | null {
-    const v = readJsonFile(this.statePath) as Partial<SupervisorState> | null;
-    if (!v || typeof v !== "object" || !isSafeId(v.run_id)) return null;
+    let v: (Partial<SupervisorState> & { launching?: boolean }) | null;
+    try {
+      v = JSON.parse(readFileSync(this.statePath, "utf8"));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new Error("cannot read saved supervisor state; refusing to start");
+    }
+    if (!v || !isSafeId(v.run_id) || v.launching || (v.child_pid !== null &&
+      (typeof v.child_pid !== "number" || !Number.isInteger(v.child_pid) || v.child_pid <= 1 || v.child_pid > 0x7fffffff))) {
+      throw new Error("uncertain runner ownership in saved supervisor state; refusing to start");
+    }
     if (v.deadline_ms != null && !Number.isSafeInteger(v.deadline_ms)) throw new RangeError("invalid saved supervisor deadline_ms");
     const n = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : 0);
     const streak: Record<string, number> = {};
@@ -336,7 +385,7 @@ export class Supervisor {
       restarts: n(v.restarts),
       starts: n(v.starts),
       crash_streak: streak,
-      child_pid: typeof v.child_pid === "number" && Number.isInteger(v.child_pid) && v.child_pid > 1 ? v.child_pid : null,
+      child_pid: v.child_pid,
       last_exit: v.last_exit ?? null,
       updated_at: typeof v.updated_at === "string" ? v.updated_at : "",
     };
@@ -378,17 +427,30 @@ export class Supervisor {
    * and is fresh (so a reused pid is never signalled), it gets SIGTERM, then SIGKILL to its group.
    */
   async #reapOrphan(): Promise<void> {
-    const pid = this.#state.child_pid;
-    if (pid === null || pid === process.pid || pid > 0x7fffffff || !isAlive(-pid)) return;
+    // Always inspect the previous run, including for --new-run or an explicit different ID.
+    const pid = this.#saved?.child_pid;
     const hb = readJsonFile(this.heartbeatFile) as { pid?: unknown; run_id?: unknown; ts?: unknown } | null;
-    if (hb?.pid !== pid || hb.run_id !== this.runId || typeof hb.ts !== "string") return;
-    const age = this.#now().getTime() - Date.parse(hb.ts);
-    if (!Number.isFinite(age) || age < 0 || age > this.#o.watchdogMs) return;
+    if (typeof hb?.pid === "number" && hb.pid !== pid && Number.isInteger(hb.pid) && hb.pid > 1 &&
+        hb.pid <= 0x7fffffff && isAlive(hb.pid)) {
+      throw new Error("heartbeat belongs to another live process; refusing to start");
+    }
+    if (pid == null) return;
+    const leader = isAlive(pid);
+    const group = isAlive(-pid);
+    if (!leader && !group) return;
+    const age = typeof hb?.ts === "string" ? this.#now().getTime() - Date.parse(hb.ts) : NaN;
+    if (!leader || !group || pid === process.pid || hb?.pid !== pid || hb.run_id !== this.#saved?.run_id ||
+        !Number.isFinite(age) || age < 0 || age > this.#o.watchdogMs) {
+      throw new Error("cannot verify live runner ownership from heartbeat; refusing to start");
+    }
     this.#write("orphan stop", `stopping runner pid ${pid} left by an earlier supervisor`);
-    killGroup(pid, "SIGTERM");
-    const deadline = Date.now() + this.#o.stopTimeoutMs;
-    while (isAlive(-pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-    if (isAlive(-pid)) killGroup(pid, "SIGKILL");
+    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+      killGroup(pid, signal);
+      const deadline = Date.now() + this.#o.stopTimeoutMs;
+      while (isAlive(-pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      if (!isAlive(-pid) && !isAlive(pid)) return;
+    }
+    throw new Error("previous runner group did not exit; refusing to start");
   }
 
   #spawnChild(): void {
@@ -405,11 +467,15 @@ export class Supervisor {
     mkdirSync(dirname(this.heartbeatFile), { recursive: true });
     const env = safeEnv({
       ...this.#env,
+      NIGHTWATCH_STATE_DIR: this.stateDir,
+      NIGHTWATCH_RUNS_DIR: this.runsDir,
       NW_RUN_ID: this.runId,
       NW_DEADLINE_MS: this.#state.deadline_ms?.toString(),
       NW_HEARTBEAT_FILE: this.heartbeatFile,
       ...(this.tirionBin ? { NIGHTWATCH_TIRION_BIN: this.tirionBin } : {}),
     });
+    // If killed between spawn and publishing the PID, leave evidence that a runner may exist.
+    writeJsonAtomic(this.statePath, { ...this.#state, launching: true });
     const child = spawn(process.execPath, [this.script, ...this.childArgs], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     this.#child = child;
     this.#childStartedAt = this.#now().getTime();
@@ -502,7 +568,13 @@ export class Supervisor {
     this.#rapidCrashes = lived < this.#o.rapidMs ? this.#rapidCrashes + 1 : 1;
     const delay = backoffDelay(this.#rapidCrashes, this.#o.restartDelayMs, this.#o.maxBackoffMs);
     this.#saveState();
-    this.#restartTimer = setTimeout(() => this.#spawnChild(), delay);
+    this.#restartTimer = setTimeout(() => {
+      try {
+        this.#spawnChild();
+      } catch (error) {
+        this.#rejectStopped(error);
+      }
+    }, delay);
   }
 
   #crashLoopGuard(at: Date): void {
