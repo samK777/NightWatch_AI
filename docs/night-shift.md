@@ -34,6 +34,7 @@ documentation for each parameter is quoted in [integrations.md](integrations.md#
 * Every call has a timeout (30 s). Network errors, timeouts, HTTP 429 and 5xx are retried with exponential backoff
   (1 s, 2 s, 4 s, 8 s; at most 30 s per wait, 4 retries). After the last retry the error is logged, the rest of the
   fetch goes on and the result is marked `INCOMPLETE`. Other HTTP errors (401, 404, ...) are not retried.
+* A live run or dry-run refuses an `INCOMPLETE` Hunter result: partial findings are never dispatched to Omega. A complete fetch where every fetched record was rejected is also refused before dispatch.
 * Zero findings is a normal result ("queue empty: nothing to fix").
 * Queue order: severity (`BLOCKER`, `CRITICAL`, `MAJOR`, `MINOR`, `INFO`), then ease of fix (smallest `effort`
   first, unknown last), then file, line and key.
