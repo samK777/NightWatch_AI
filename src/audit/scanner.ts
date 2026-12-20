@@ -15,7 +15,7 @@ import type { FindingRecord } from "../contracts.ts";
 import { fixBranchName } from "../contracts.ts";
 import { checkGitCommand } from "../guardrails.ts";
 import type { AuditConfig, SonarConfig } from "./config.ts";
-import { missingForLiveSonar } from "./config.ts";
+import { missingForLiveSonar, sameSonarProject } from "./config.ts";
 import type { FetchLike } from "./http.ts";
 import { SonarClient, SonarError, buildEvidence, waitForTask } from "./sonar.ts";
 import type { SonarEvidence } from "./types.ts";
@@ -81,21 +81,31 @@ export interface ReportTask {
   ceTaskUrl: string | null;
 }
 
-export function parseReportTask(text: string): ReportTask {
+export function parseReportTask(text: string, expectedProject?: string): ReportTask {
   const kv = new Map<string, string>();
   for (const line of text.split(/\r?\n/)) {
     const i = line.indexOf("=");
     if (i > 0) kv.set(line.slice(0, i).trim(), line.slice(i + 1).trim());
+  }
+  if (expectedProject && kv.has("projectKey") && kv.get("projectKey") !== expectedProject) {
+    throw new SonarError("scan_failed", "report-task.txt identifies a different verify project");
   }
   const ceTaskId = kv.get("ceTaskId");
   if (!ceTaskId) throw new SonarError("scan_failed", "report-task.txt has no ceTaskId");
   return { ceTaskId, dashboardUrl: kv.get("dashboardUrl") || null, ceTaskUrl: kv.get("ceTaskUrl") || null };
 }
 
+function checkVerifyProject(cfg: SonarConfig): void {
+  if (sameSonarProject(cfg.projectKey, cfg.verifyProjectKey)) {
+    throw new SonarError("not_configured", "SONAR_VERIFY_PROJECT_KEY must differ from SONAR_PROJECT_KEY");
+  }
+}
+
 /** Scanner -D options. The token is deliberately absent (see scannerEnv). */
 export function scannerArgs(cfg: SonarConfig, o: { branch: string; baseDir: string; workDir: string }): string[] {
   // With a verify project the fix goes to that project's main branch, so no branch name is sent.
-  const verify = cfg.verifyProjectKey;
+  checkVerifyProject(cfg);
+  const verify = cfg.verifyProjectKey?.trim() || null;
   const args = [
     `-Dsonar.host.url=${cfg.hostUrl}`,
     `-Dsonar.projectKey=${verify ?? cfg.projectKey ?? ""}`,
@@ -189,6 +199,10 @@ export interface ReanalyzeDeps {
 
 const redact = (text: string, token: string | null): string => (token ? text.split(token).join("[REDACTED]") : text);
 
+// Within this process, queue each scratch main from checkout through the final evidence check.
+// Other processes can still write to Sonar, so the queue cannot replace checking the analysis ID.
+const scratchTails = new Map<string, Promise<void>>();
+
 /** Re-analyses the fix branch and returns what SonarQube says about it. Throws SonarError on any failure. */
 export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: ReanalyzeDeps = {}): Promise<SonarEvidence> {
   const missing = missingForLiveSonar(cfg);
@@ -196,6 +210,25 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
   const expected = fixBranchName(input.finding.key);
   if (input.branch !== expected) throw new SonarError("integrity", `branch '${input.branch}' is not '${expected}'`);
 
+  checkVerifyProject(cfg.sonar);
+  const verifyProjectKey = cfg.sonar.verifyProjectKey?.trim();
+  const snapshot = { ...cfg, sonar: { ...cfg.sonar, verifyProjectKey } };
+  if (!verifyProjectKey) return scan(input, snapshot, deps);
+
+  const host = new URL(cfg.sonar.hostUrl).href.replace(/\/+$/, "");
+  const key = JSON.stringify([host, verifyProjectKey]);
+  const previous = scratchTails.get(key) ?? Promise.resolve();
+  const result = previous.then(() => scan(input, snapshot, deps));
+  const tail = result.then(() => {}, () => {});
+  scratchTails.set(key, tail);
+  try {
+    return await result;
+  } finally {
+    if (scratchTails.get(key) === tail) scratchTails.delete(key);
+  }
+}
+
+async function scan(input: ReanalyzeInput, cfg: AuditConfig, deps: ReanalyzeDeps): Promise<SonarEvidence> {
   const git = deps.git ?? defaultRunGit;
   const run = deps.run ?? defaultRunCommand;
   const client = new SonarClient(cfg.sonar, deps.fetch);
@@ -238,20 +271,27 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
 
     const reportPath = join(work, "report-task.txt");
     if (!existsSync(reportPath)) throw new SonarError("scan_failed", "scanner finished without writing report-task.txt");
-    const report = parseReportTask(readFileSync(reportPath, "utf8"));
+    const report = parseReportTask(readFileSync(reportPath, "utf8"), verifyKey ?? undefined);
 
-    await waitForTask(fixClient, report.ceTaskId, {
+    const task = await waitForTask(fixClient, report.ceTaskId, {
       timeoutMs: cfg.sonar.taskTimeoutMs,
       intervalMs: deps.pollIntervalMs,
       sleep: deps.sleep,
       now: deps.now,
     });
 
+    let analysisId: string | undefined;
+    if (verifyKey) {
+      if (!task.analysisId?.trim()) throw new SonarError("task_failed", `verify task ${task.id} has no analysisId`);
+      analysisId = task.analysisId;
+      await fixClient.assertLatestAnalysis(analysisId, tip);
+    }
     const [base, branchIssues, gate] = await Promise.all([
       client.securityIssues(null),
       fixClient.securityIssues(fixBranch),
-      fixClient.qualityGate(fixBranch),
+      fixClient.qualityGate(fixBranch, analysisId),
     ]);
+    if (analysisId) await fixClient.assertLatestAnalysis(analysisId, tip);
     return buildEvidence({
       finding: input.finding,
       branch: input.branch,
