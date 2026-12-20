@@ -87,7 +87,18 @@ export const PRINTABLE_SETTINGS: ReadonlySet<string> = new Set([
 
 /** The whitelisted settings, each value redacted and on one line, ready to print. */
 export function printableSettings(settings: readonly [string, string][], env: NodeJS.ProcessEnv): string[] {
-  return settings.filter(([k]) => PRINTABLE_SETTINGS.has(k)).map(([k, v]) => `${k}: ${oneLine(redact(v, env))}`);
+  return settings.filter(([k]) => PRINTABLE_SETTINGS.has(k)).map(([k, v]) => `${k}: ${sanitizeLogText(redact(v, env))}`);
+}
+
+/** Every control character (U+0000-U+001F, U+007F-U+009F): CR, LF, tab, ESC, ... One character per match, no backtracking. */
+const CONTROL_CHAR_RE = /\p{Cc}/gu;
+
+/**
+ * Text from the command line, the environment, a findings file or an API, made safe for one log line: every control
+ * character, CR and LF included, becomes a space, so a value cannot forge an extra line or move the cursor.
+ */
+export function sanitizeLogText(text: string): string {
+  return String(text).replace(CONTROL_CHAR_RE, " ");
 }
 
 export const ENV_FOR_FLAG = {
@@ -366,7 +377,7 @@ export function formatReport(report: NightShiftReport, env: NodeJS.ProcessEnv = 
     const why = o.error ?? (o.disposition === "ready_for_pr" ? null : o.reason);
     out.push(`  ${o.finding_id}  ${o.disposition}  ${o.status ?? "-"}${why ? `  ${why}` : ""}`);
   }
-  return out.map((l) => redact(l, env)).join("\n");
+  return out.map((l) => sanitizeLogText(redact(l, env))).join("\n");
 }
 
 /** Writes <runsDir>/night-shift-<run_id>.summary.json (temp file + rename) and returns its path. */
