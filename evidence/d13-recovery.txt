@@ -1,0 +1,16 @@
+NightWatch recovery test watchdogproof cached Project A queue 2026-12-20T06:22:06.686Z no audit or PR credentials
+Empty queue, watchdog only AaKKr9h5u0pM1qG6bfMy
+2026-12-20T06:48:45.773115+00:00 SIGSTOP runner 41089 during idle
+new heartbeat after 15.164 seconds; restarts 2
+supervisor exit 0
+2026-12-20T06:48:50.448Z crash watchdog: signal SIGKILL
+2026-12-20T06:48:51.467Z restart restart 1
+2026-12-20T06:48:56.085Z crash watchdog: signal SIGKILL
+2026-12-20T06:48:58.106Z restart restart 2
+2026-12-20T06:49:05.612Z crash watchdog: signal SIGKILL
+2026-12-20T06:49:09.696Z restart restart 3
+2026-12-20T06:49:16.093Z crash watchdog: signal SIGKILL
+2026-12-20T06:49:24.129Z restart restart 4
+2026-12-20T06:49:26.035Z stopped supervisor stopped (restarts 4)
+Closed 0 of 0 findings. 0 need you.
+- Process restarts survived (supervisor): 4

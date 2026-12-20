@@ -25,22 +25,17 @@ function fakeFetch(answers: Record<string, unknown>, calls: string[] = []) {
   };
 }
 
-test("a token whose account is in the organization passes; the token goes in the Authorization header only", async () => {
+test("credentials travel in the header only; authentication does not confirm project permissions", async () => {
   const calls: string[] = [];
-  const r = await checkSonarAccess(
-    sonar(),
-    fakeFetch({ "/api/authentication/validate": { valid: true }, "/api/organizations/search": { organizations: [{ key: "other" }, { key: "ujj14kal" }] } }, calls),
-  );
-  assert.deepEqual(r, { problem: null, note: null });
-  assert.deepEqual(calls, [
-    `/api/authentication/validate Bearer ${TOKEN}`,
-    `/api/organizations/search?member=true&ps=500 Bearer ${TOKEN}`,
-  ]);
+  const r = await checkSonarAccess(sonar(), fakeFetch({ "/api/authentication/validate": { valid: true } }, calls));
+  assert.equal(r.problem, null);
+  assert.match(r.note ?? "", /permission is not verified/);
+  assert.deepEqual(calls, [`/api/authentication/validate Bearer ${TOKEN}`]);
 });
 
-test("a valid token from another organization is a problem naming the organizations it belongs to", async () => {
-  const r = await checkSonarAccess(sonar(), fakeFetch({ "/api/authentication/validate": { valid: true }, "/api/organizations/search": { organizations: [{ key: "samk777" }] } }));
-  assert.match(r.problem ?? "", /not a member of SonarCloud organization "ujj14kal" \(member of: samk777\)/);
+test("malformed authentication responses never grant access", async () => {
+  const r = await checkSonarAccess(sonar(), fakeFetch({ "/api/authentication/validate": { valid: "true" } }));
+  assert.match(r.problem ?? "", /not valid/);
   assert.equal(r.note, null);
 });
 

@@ -198,6 +198,19 @@ test("heartbeat: the file holds {ts, pid, run_id} and is rewritten on the timer;
   assert.throws(() => resolveHeartbeatPath("/etc/nw/heartbeat.json"), /outside the allowed folders/);
 });
 
+test("heartbeat logging leaves headroom for timer drift and a missed tick", () => {
+  const root = tmp();
+  let t = Date.parse("2026-12-20T00:00:00Z");
+  const hb = new Heartbeat({ path: join(root, "beat.json"), runId: "drift", runsDir: root, now: () => new Date(t) });
+  for (let i = 0; i < 60; i++) {
+    if (i % 7 !== 0) hb.beat();
+    t += 30_005;
+  }
+  const times = lines(join(root, "drift.jsonl")).map(row => Date.parse(String(row.ts)));
+  assert.ok(times.length >= 6);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] < 300_000);
+});
+
 /** A fake NightWatch cwd with a target clone and a fake scanner on PATH: settings pass, nothing real runs. */
 function world() {
   const cwd = tmp();
@@ -212,6 +225,9 @@ function world() {
     ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     NIGHTWATCH_TARGET_REPO: target,
     NIGHTWATCH_SANDBOX_IMAGE: "target-deps",
+    // This empty-queue fixture must never send its synthetic token to the live cloud preflight.
+    SONAR_HOST_URL: "https://sonar.example.com",
+    NIGHTWATCH_TIRION_BIN: process.execPath,
     SONAR_TOKEN: SECRET,
     SONAR_ORGANIZATION: "org",
     SONAR_PROJECT_KEY: "org_proj",

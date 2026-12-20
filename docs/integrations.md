@@ -3,6 +3,15 @@
 Every external flag, API and field the crew uses is quoted here with its source. Nothing is used that
 is not documented here or in the installed package's own type declarations.
 
+## SonarCloud credential preflight
+
+[GET api/authentication/validate](https://api-docs.sonarsource.com/content/cloud/v1/openapi/apiauthentication/api_authentication_validate):
+
+> Check credentials. Returns true for anonymous user.
+
+Check that a token exists before calling. A positive result does **not** prove Execute Analysis permission.
+The scanner's result, not an organization membership list, decides whether an audit can proceed.
+
 ## Tirion headless (Fixer, E6)
 
 Source: bundled Tirion docs, `docs/external/getting-started/install.md`, “Change the provider or model after installing” (chunk `819cba01c4daee54`):

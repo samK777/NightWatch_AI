@@ -21,7 +21,8 @@ import { readFindingState, readSavedCheckpoint, writeJsonAtomic } from "./remedi
 import { RunLog } from "./runlog.ts";
 
 export const MAX_HEARTBEAT_INTERVAL_MS = 60_000;
-export const MAX_HEARTBEAT_LOG_MS = 300_000;
+// Leave room for timer drift, a missed tick and synchronous operations below the five-minute limit.
+export const MAX_HEARTBEAT_LOG_MS = 180_000;
 export const DEFAULT_POLL_INTERVAL_MS = 600_000;
 export const DEFAULT_HEARTBEAT_FILE = ".night-shift/heartbeat.json";
 
@@ -81,9 +82,9 @@ export class Heartbeat {
       // A full disk must not stop the night; the supervisor sees a stale file and acts.
     }
     if (now.getTime() - this.#lastLog >= this.#logEveryMs) {
-      this.#lastLog = now.getTime();
       try {
         this.#log.write({ agent: "system", finding_id: "-", step: "1 of 1", action: "heartbeat", result: `${note} (pid ${this.#pid})` });
+        this.#lastLog = now.getTime();
       } catch {
         // Logged next time.
       }

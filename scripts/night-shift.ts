@@ -121,7 +121,7 @@ async function main(): Promise<number> {
   for (const w of warnings) warn(`warning: ${w}`);
   // Which Sonar and PR mode this run will use (names and modes only, never a token value).
   if (checked) say(`# ${describeConfig(checked.audit.config)}`);
-  // A token outside SONAR_ORGANIZATION would block every audit (needs_human): refuse before any finding is touched.
+  // Check credentials before dispatch. Only a real scan can confirm project analysis rights.
   if (checked) {
     const access = await checkSonarAccess(checked.audit.config.sonar);
     if (access.note) warn(`warning: ${access.note}`);

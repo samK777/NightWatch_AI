@@ -1,0 +1,8 @@
+D17: synthetic fixture, stand-in fixer, real Docker. No Sonar/GitHub writes. External 30-minute timer.
+supervisor exit 0 elapsed seconds 1802
+heartbeat count 7 max gap seconds 300.042 first 2026-12-20 06:44:29.880000+00:00 last 2026-12-20 07:14:28.895000+00:00
+2026-12-20T06:44:34.977Z handoff test fail -> discarded: regression FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH
+2026-12-20T06:44:38.909Z handoff test fail -> needs_human: regression FAIL: 'test::greets the given name' passed on BASE and failed on BRANCH
+2026-12-20T07:14:28.877Z loop stop signal; 30 poll(s), 0 error(s)
+2026-12-20T07:14:28.943Z stopped supervisor stopped (restarts 0)
+Closed 0 of 1 findings. 1 need you.
