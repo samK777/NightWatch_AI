@@ -7,7 +7,9 @@
  * and without GITHUB_TOKEN PRs are written locally as proposals (`prMode`). Malformed values are errors.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { resolveAllowedDir, resolveInside } from "../paths.ts";
 
 export class ConfigError extends Error {
   readonly key: string;
@@ -85,8 +87,10 @@ export interface AuditConfig {
  * A missing file is not an error.
  */
 export function loadDotEnv(path = ".env", env: NodeJS.ProcessEnv = process.env): string[] {
-  if (!existsSync(path)) return [];
-  const parsed = parseEnv(readFileSync(path, "utf8"));
+  // A command-line path: its folder must sit under the working directory or the temp folder.
+  const file = resolveInside(resolveAllowedDir(dirname(resolve(path))), basename(path));
+  if (!existsSync(file)) return [];
+  const parsed = parseEnv(readFileSync(file, "utf8"));
   const applied: string[] = [];
   for (const [key, value] of Object.entries(parsed)) {
     if (value === undefined) continue;
