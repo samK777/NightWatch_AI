@@ -195,13 +195,16 @@ interface Owner {
   host: string;
   pid: number;
   tip: string;
+  committed?: boolean;
 }
+
+type TreeConfig = Pick<FixerConfig, "repoDir" | "worktreeRoot">;
 
 function adminDir(worktree: string): string {
   return git(worktree, ["rev-parse", "--absolute-git-dir"]).trimEnd();
 }
 
-function ownedTree(cfg: FixerConfig, branch: string, worktree: string, runId: string) {
+function ownedTree(cfg: TreeConfig, branch: string, worktree: string, runId: string) {
   const expected = resolveInside(realpathSync(cfg.worktreeRoot), branch.replace("/", "-"));
   const stat = lstatSync(expected, { throwIfNoEntry: false });
   if (resolve(worktree) !== expected || (stat && !stat.isDirectory())) throw new Error(`unexpected worktree path: ${worktree}`);
@@ -264,8 +267,11 @@ export function prepareCleanBranch(cfg: FixerConfig, findingId: string, runId: s
 }
 
 /** Never force removal, prune other registrations, or delete a branch whose tip has changed. */
-export function discardBranch(cfg: FixerConfig, branch: string, worktree: string, runId: string): void {
+export function discardBranch(cfg: TreeConfig, branch: string, worktree: string, runId: string, audited?: { findingId: string; commit: string }): void {
   const { owner, present } = ownedTree(cfg, branch, worktree, runId);
+  if (audited && (owner.committed !== true || owner.findingId !== audited.findingId || owner.tip !== audited.commit)) {
+    throw new Error(`audited fix does not match the completed fixer checkout for ${branch}`);
+  }
   if (owner.pid !== process.pid) requireDead(owner.pid);
   if (git(cfg.repoDir, ["rev-parse", "--verify", `refs/heads/${branch}`]).trim() !== owner.tip) throw new Error(`unexpected tip for ${branch}`);
   if (present && git(worktree, ["status", "--porcelain", "--ignored", "--untracked-files=all"])) throw new Error(`dirty worktree: ${worktree}`);
@@ -395,7 +401,7 @@ export async function runFixer(finding: FindingRecord, cfg: FixerConfig, ctx: Fi
     git(worktree, ["add", "-A"]);
     git(worktree, ["commit", "-q", "-m", `fix(security): ${finding.rule} in ${finding.file} (${finding.key})`]);
     commit = git(worktree, ["rev-parse", "HEAD"]).trim();
-    writeFileSync(marker, JSON.stringify({ ...owner, tip: commit }));
+    writeFileSync(marker, JSON.stringify({ ...owner, tip: commit, committed: true }));
   } catch (err) {
     return fail(`could not commit the fix: ${err instanceof Error ? err.message : String(err)}`, session);
   }

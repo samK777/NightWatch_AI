@@ -19,7 +19,9 @@
  *
  * Shared files (contracts, remediation, runlog, guardrails) are only imported, never changed.
  */
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { discardBranch } from "../fixer.ts";
+import { resolveInside } from "../paths.ts";
 import type { FindingRecord, FindingState, Outcome, ResultRecord } from "../contracts.ts";
 import { applyFailure, fixBranchName, newFindingState, parseResultRecord } from "../contracts.ts";
 import type { RemediationHandoff } from "../remediation.ts";
@@ -27,7 +29,7 @@ import { readFindingState, statePath, writeJsonAtomic } from "../remediation.ts"
 import { RunLog } from "../runlog.ts";
 import type { AuditConfig } from "./config.ts";
 import { checkReadyForAudit } from "./handoff.ts";
-import type { ReanalyzeInput, RunGit } from "./scanner.ts";
+import type { ReanalyzeInput } from "./scanner.ts";
 import { defaultRunGit, reanalyze } from "./scanner.ts";
 import { SonarError, sonarFailures } from "./sonar.ts";
 import type { AuditDecision, AuditInput, SonarEvidence } from "./types.ts";
@@ -52,6 +54,8 @@ export interface AuditOptions {
   runsDir?: string;
   /** Clone of the scanned repository that holds the fix branch. */
   repoDir: string;
+  /** Only the configured fixer's worktree root is eligible for rejection cleanup. */
+  worktreeRoot?: string;
   config: AuditConfig;
   deps?: Partial<AuditDeps>;
   sonarRetries?: number;
@@ -106,23 +110,21 @@ export function worktreesFor(porcelain: string, branch: string): string[] {
   return out;
 }
 
-/** Removes a fix/<id> branch and any linked worktree of it. A missing branch is not an error. */
-export function discardFixBranch(repoDir: string, branch: string, git: RunGit = defaultRunGit): void {
+/** A branch name alone never proves ownership. Missing branches are safe to replay. */
+export function discardFixBranch(repoDir: string, branch: string, audit?: { worktreeRoot?: string; runId: string; findingId: string; commit: string | null }): void {
   if (!branch.startsWith("fix/")) throw new Error(`refusing to discard '${branch}': only fix/<id> branches`);
-  for (const wt of worktreesFor(git(repoDir, ["worktree", "list", "--porcelain"]), branch)) {
-    try {
-      git(repoDir, ["worktree", "remove", "--force", wt]);
-    } catch {
-      rmSync(wt, { recursive: true, force: true });
-      git(repoDir, ["worktree", "prune"]);
-    }
-  }
-  if (git(repoDir, ["branch", "--list", branch]).trim() !== "") git(repoDir, ["branch", "-D", branch]);
+  if (!defaultRunGit(repoDir, ["branch", "--list", branch]).trim()) return;
+  if (!audit?.worktreeRoot || !audit.commit) throw new Error(`missing fixer ownership context for ${branch}`);
+  const { worktreeRoot, runId, findingId, commit } = audit;
+  const worktree = resolveInside(realpathSync(worktreeRoot), branch.replace("/", "-"));
+  discardBranch({ repoDir, worktreeRoot }, branch, worktree, runId, { findingId, commit });
 }
 
-const defaultDeps = (): AuditDeps => ({
+const defaultDeps = (input: AuditInput, opts: AuditOptions): AuditDeps => ({
   reanalyze: (input, cfg) => reanalyze(input, cfg),
-  discard: (repoDir, branch) => discardFixBranch(repoDir, branch),
+  discard: (repoDir, branch) => discardFixBranch(repoDir, branch, {
+    worktreeRoot: opts.worktreeRoot, runId: input.run_id, findingId: input.finding.key, commit: input.handoff.commit,
+  }),
   now: () => new Date(),
 });
 
@@ -222,7 +224,7 @@ function nextState(rec: AuditRecord, current: FindingState, now: Date): FindingS
 
 /** Audits one finding's fix. Never throws for a bad fix or a Sonar problem; those become the decision. */
 export async function runAudit(input: AuditInput, opts: AuditOptions): Promise<AuditOutcome> {
-  const deps: AuditDeps = { ...defaultDeps(), ...opts.deps };
+  const deps: AuditDeps = { ...defaultDeps(input, opts), ...opts.deps };
   const { finding } = input;
   const recPath = auditRecordPath(opts.stateDir, finding.key);
   const log = new RunLog({ dir: opts.runsDir ?? "runs", runId: input.run_id, now: () => deps.now(), env: opts.env });

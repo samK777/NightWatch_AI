@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { runOmega } from "../../src/omega.ts";
+import { standIns } from "../fixtures/omega-standins.ts";
 import type { FindingRecord, FindingState, ResultRecord } from "../../src/contracts.ts";
 import { RUN_LOG_FIELDS } from "../../src/runlog.ts";
 import type { RemediationHandoff } from "../../src/remediation.ts";
@@ -297,22 +299,63 @@ const git = (dir: string, ...args: string[]): string =>
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
-test("discardFixBranch removes the fix branch and its worktree and leaves main alone", () => {
+function auditRepo() {
   const repo = tmp("nw-audit-repo-");
   git(repo, "init", "-q", "-b", "main");
   writeFileSync(join(repo, "a.txt"), "a");
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "base");
-  const wt = join(tmp("nw-audit-wt-"), "fix");
-  git(repo, "worktree", "add", "-q", "-b", "fix/F1", wt);
-  assert.ok(existsSync(wt));
+  git(repo, "config", "user.name", "crew");
+  git(repo, "config", "user.email", "crew@example.invalid");
+  git(repo, "config", "commit.gpgsign", "false");
+  return repo;
+}
 
-  discardFixBranch(repo, "fix/F1");
-  assert.equal(git(repo, "branch", "--list", "fix/F1"), "");
-  assert.equal(existsSync(wt), false);
-  assert.equal(git(repo, "branch", "--show-current"), "main");
-  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "a");
-
+test("direct audit cleanup preserves unowned branches and worktrees even at the expected path", () => {
+  const repo = auditRepo();
+  const worktreeRoot = tmp("nw-audit-wt-");
+  const wt = join(worktreeRoot, "fix-F1");
   discardFixBranch(repo, "fix/F1"); // already gone: no error
   assert.throws(() => discardFixBranch(repo, "main"), /only fix\/<id> branches/);
+  git(repo, "branch", "fix/F1");
+  const audit = { worktreeRoot, runId: RUN, findingId: "F1", commit: git(repo, "rev-parse", "HEAD") };
+  assert.throws(() => discardFixBranch(repo, "fix/F1"), /ownership context/);
+  assert.throws(() => discardFixBranch(repo, "fix/F1", audit), /unowned/);
+  git(repo, "worktree", "add", "-q", wt, "fix/F1");
+  writeFileSync(join(wt, "mine"), "my work");
+  assert.throws(() => discardFixBranch(repo, "fix/F1", audit), /unowned/);
+  assert.equal(readFileSync(join(wt, "mine"), "utf8"), "my work");
+  assert.equal(git(repo, "rev-parse", "fix/F1"), audit.commit);
 });
+
+for (const dirty of [false, true]) {
+  test(`Omega audit rejection ${dirty ? "preserves dirty" : "removes clean"} owned fixer checkout`, async () => {
+    const repoDir = auditRepo();
+    const worktreeRoot = tmp("nw-audit-wt-");
+    const wt = join(worktreeRoot, "fix-F1");
+    const { validate, regress, guard } = standIns().remediation;
+    let analyzed = false;
+    const summary = await runOmega([{ ...FINDING, key: "F1", file: "a.txt" }], {
+      stateDir: tmp(), runsDir: tmp(), runId: RUN, env: {}, shouldStop: () => analyzed,
+      remediation: {
+        fixer: { repoDir, worktreeRoot, baseRef: "main", timeoutMs: 20_000, tirionBin: process.execPath, tirionArgs: [resolve("test/fixtures/fake-tirion.mjs")] },
+        deps: { validate, regress, guard },
+      },
+      audit: { config: cfg, deps: { reanalyze: async ({ branch, commit }) => {
+        analyzed = true;
+        if (dirty) writeFileSync(join(wt, "mine"), "my work");
+        return evidence({ branch, commit, original_still_present: stillThere });
+      } } },
+    });
+    const outcome = summary.outcomes[0];
+    assert.equal(outcome.audit?.decision.verdict, "reject", outcome.error ?? "expected rejection");
+    assert.equal(existsSync(wt), dirty);
+    assert.equal(Boolean(git(repoDir, "branch", "--list", "fix/F1")), dirty);
+    if (dirty) {
+      assert.equal(readFileSync(join(wt, "mine"), "utf8"), "my work");
+      assert.throws(() => discardFixBranch(repoDir, "fix/F1", { worktreeRoot, runId: RUN, findingId: "F1", commit: COMMIT }), /does not match/);
+    }
+    assert.equal(git(repoDir, "branch", "--show-current"), "main");
+    assert.equal(readFileSync(join(repoDir, "a.txt"), "utf8"), "a");
+  });
+}
