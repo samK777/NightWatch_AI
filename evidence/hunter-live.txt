@@ -1,0 +1,40 @@
+# Live read-only Hunter run (scripts/night-shift.ts --hunt-only), no SONAR_TOKEN set; output below is verbatim.
+# command: env -u SONAR_TOKEN node scripts/night-shift.ts --from-sonar ujj14kal_nightwatch-target --hunt-only --dotenv /nonexistent.env
+# exit code: 0
+# 0 variable(s) loaded from /nonexistent.env
+hunter: ujj14kal_nightwatch-target on https://sonarcloud.io at 2026-12-20T05:57:00.785Z
+fetched 9 open vulnerabilities and 0 hotspot(s) to review; 9 queued, 0 rejected
+  1. BLOCKER  VULNERABILITY    30min     jssecurity:S2076  src/lib/shell.js:6-6  AaKKr9h5u0pM1qG6bfMy
+  2. BLOCKER  VULNERABILITY    30min     jssecurity:S2083  src/routes/docs.js:12-12  AaKKr9h4u0pM1qG6bfMw
+  3. BLOCKER  VULNERABILITY    30min     jssecurity:S2076  src/routes/greet.js:9-9  AaKKr9h3u0pM1qG6bfMu
+  4. BLOCKER  VULNERABILITY    30min     jssecurity:S5146  src/routes/redirect.js:8-8  AaKKr9h3u0pM1qG6bfMv
+  5. BLOCKER  VULNERABILITY    30min     jssecurity:S3649  src/routes/users.js:9-9  AaKKr9guu0pM1qG6bfMt
+  6. CRITICAL VULNERABILITY    20min     docker:S6470  Dockerfile:5-5  AaKKr9h7u0pM1qG6bfMz
+  7. CRITICAL VULNERABILITY    30min     javascript:S4790  src/routes/accounts.js:8-8  AaKKr9h5u0pM1qG6bfMx
+  8. MAJOR    VULNERABILITY    30min     docker:S6505  Dockerfile:4-4  AaKKr9h7u0pM1qG6bfM1
+  9. MINOR    VULNERABILITY    15min     docker:S6471  Dockerfile:1-1  AaKKr9h7u0pM1qG6bfM0
+# queue saved to /Users/ujjwalkalra14/Tirion/Worktrees/u-only-have-work-parts/sub-finish-samriddhi-s-pr-16/.nightwatch/state/sonar-queue.json
+
+# saved queue (.nightwatch/state/sonar-queue.json), first finding:
+{
+  "complete": true,
+  "errors": [],
+  "fetched": {
+    "vulnerabilities": 9,
+    "hotspots": 0
+  },
+  "queued": 9,
+  "first": {
+    "key": "AaKKr9h5u0pM1qG6bfMy",
+    "rule": "jssecurity:S2076",
+    "type": "VULNERABILITY",
+    "severity": "BLOCKER",
+    "file": "src/lib/shell.js",
+    "line_range": {
+      "start": 6,
+      "end": 6
+    },
+    "message": "Command Injection via unsanitized user input",
+    "effort_min": 30
+  }
+}

@@ -5,6 +5,12 @@ coverage/
 # End-to-end target clone, its fix worktrees and workflow state (scripts/e2e.ts)
 .e2e/
 
+# Night-shift runner state and fix worktrees (scripts/night-shift.ts)
+.nightwatch/
+
+# Night-shift heartbeat file (scripts/night-shift.ts, NW_HEARTBEAT_FILE default)
+.night-shift/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

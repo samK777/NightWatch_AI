@@ -1,134 +1,263 @@
+#!/usr/bin/env node
 /**
- * The whole night shift behind one command: findings -> Omega coordinator (src/omega.ts) -> Validation &
- * Remediation -> Auditor (SonarQube re-analysis) -> PR step (draft PR or local proposal, never a merge) ->
- * Morning Report, rewritten after every finding and once at the end.
+ * The whole night shift behind one command (`npm run night-shift -- ...`):
+ *   findings (a JSON file, or live from SonarCloud via the Hunter) -> src/ingest.ts (FindingRecords)
+ *   -> Omega coordinator (src/omega.ts): Validation & Remediation -> Auditor (SonarQube re-analysis)
+ *   -> PR step (draft PR or local proposal, never a merge) -> Morning Report after every finding and at the end.
  *
- *   npm run night-shift -- --findings findings.json [--run-id ID] [--target .e2e/target]
- *        [--base-ref origin/main] [--worktrees .e2e/worktrees] [--state .e2e/state] [--runs runs]
- *        [--out reports] [--fixer tirion|standin-break-test|standin-edit-test] [--concurrency 1]
- *        [--image nightwatch-target-deps] [--test-command "npm test"] [--prepare-command CMD]
- *        [--junit junit.xml] [--entry src/server.js ...] [--timeout-ms 600000]
- *        [--sandbox-timeout-ms 300000] [--secret-env NAME ...]
+ *   npm run night-shift -- --findings findings.json            one pass over a file
+ *   npm run night-shift -- --from-sonar <projectKey>           one pass over the live SonarCloud queue
+ *   npm run night-shift -- --from-sonar <key> --loop [--poll-interval-ms 600000] [--max-hours 6]
+ *        [--heartbeat .night-shift/heartbeat.json] [--run-id ID]   continuous, unattended
+ *   npm run night-shift -- --from-sonar <key> --hunt-only      fetch, save and print the live queue only
+ *   ... --dry-run                                              convert + check settings, run and write nothing
  *
- * --findings is a JSON file holding FindingRecords (src/contracts.ts): an array, or { "findings": [...] }.
- * Settings (SonarQube, GitHub, NIGHTWATCH_REPORTS_DIR, NIGHTWATCH_PROPOSALS_DIR) come from the environment and
- * .env through the existing loaders (src/audit/config.ts). --out defaults to NIGHTWATCH_REPORTS_DIR.
- * Rerun the same command after a crash: every finding resumes from its saved state in --state.
- *
- * TODO(Hunter): the Sonar Hunter does not exist yet, so findings come only from --findings. When the Hunter
- * lands, add a --from-sonar source that turns its issue export into FindingRecords and feeds runOmega the same way.
+ * Settings, flags and environment variables: docs/night-shift.md. Secrets are never printed: only whitelisted
+ * settings are shown and every printed line goes through redact(). SIGTERM / SIGINT: logs, writes the Morning
+ * Report and exits 0; the next start resumes every finding from its saved state.
+ * Exit codes: 0 finished (or stopped by a signal), 1 a finding failed or the report was not written, 2 bad usage,
+ * input or settings (nothing was run).
  */
-import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { describeConfig, loadAuditConfig, loadDotEnv } from "../src/audit/config.ts";
-import type { FixerConfig } from "../src/fixer.ts";
+import { loadAuditConfig, loadDotEnv } from "../src/audit/config.ts";
+import { writeReport } from "../src/audit/reporter.ts";
+import type { FindingRecord } from "../src/contracts.ts";
+import type { HuntResult } from "../src/hunter.ts";
+import { DEFAULT_SONAR_HOST, formatHunt, hunt, isProjectKey, writeQueue } from "../src/hunter.ts";
+import { ingestRecords, readFindingsFile } from "../src/ingest.ts";
+import { DEFAULT_HEARTBEAT_FILE, DEFAULT_POLL_INTERVAL_MS, Heartbeat, runLoop } from "../src/loop.ts";
+import type { NightShiftReport } from "../src/nightshift.ts";
+import {
+  NIGHT_SHIFT_CLI_OPTIONS,
+  exitCodeFor,
+  formatReport,
+  printableSettings,
+  resolveNightShiftConfig,
+  runNightShiftRecords,
+  withDeliverables,
+  writeSummary,
+} from "../src/nightshift.ts";
+import type { OmegaOptions } from "../src/omega.ts";
 import { runOmega } from "../src/omega.ts";
 import { resolveAllowedDir } from "../src/paths.ts";
-import type { SandboxConfig } from "../src/sandbox.ts";
+import { oneLine, redact } from "../src/runlog.ts";
 
+const USAGE =
+  "usage: npm run night-shift -- (--findings <file.json> | --from-sonar <projectKey>) [--loop] [--poll-interval-ms N] [--max-hours H] [--heartbeat FILE] [--run-id ID] [--hunt-only] [--dry-run] (see docs/night-shift.md)";
 const FIXERS = ["tirion", "standin-break-test", "standin-edit-test"] as const;
-type FixerChoice = (typeof FIXERS)[number];
-
-const USAGE = "usage: npm run night-shift -- --findings <file.json> [--run-id ID] [--target DIR] [--state DIR] [--runs DIR] [--out DIR] (see scripts/night-shift.ts)";
+/** How long a stop signal waits for the finding in flight before the report is written and the process exits. */
+const SHUTDOWN_GRACE_MS = 20_000;
 
 class UsageError extends Error {}
 
-/** FindingRecords from the file: a JSON array or an object with a "findings" array. Each is checked by runOmega. */
-function readFindings(file: string): unknown[] {
-  const data = JSON.parse(readFileSync(resolveAllowedDir(file), "utf8")) as unknown;
-  if (Array.isArray(data)) return data;
-  const list = (data as { findings?: unknown } | null)?.findings;
-  if (Array.isArray(list)) return list;
-  throw new UsageError(`${file} must hold a JSON array of FindingRecords or { "findings": [...] }`);
-}
+/** Every line this script prints goes through here: one line, secrets known to the environment removed. */
+const say = (line: string): void => console.log(redact(oneLine(line), process.env));
+const warn = (line: string): void => console.error(redact(oneLine(line), process.env));
 
-function positiveInt(name: string, value: string): number {
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 1) throw new UsageError(`--${name} must be a positive integer`);
+function positiveNumber(name: string, raw: string | undefined, fallback: number | undefined, integer: boolean): number | undefined {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || (integer && !Number.isSafeInteger(n))) throw new UsageError(`--${name} must be a positive ${integer ? "integer" : "number"}`);
   return n;
 }
 
-async function main(): Promise<void> {
-  const { values } = parseArgs({
-    options: {
-      findings: { type: "string" },
-      "run-id": { type: "string" },
-      target: { type: "string", default: ".e2e/target" },
-      "base-ref": { type: "string", default: "origin/main" },
-      worktrees: { type: "string", default: ".e2e/worktrees" },
-      state: { type: "string", default: ".e2e/state" },
-      runs: { type: "string", default: "runs" },
-      out: { type: "string" },
-      fixer: { type: "string", default: "tirion" },
-      concurrency: { type: "string", default: "1" },
-      image: { type: "string", default: "nightwatch-target-deps" },
-      "test-command": { type: "string", default: "npm test" },
-      "prepare-command": { type: "string", default: "ln -s /app/node_modules node_modules" },
-      junit: { type: "string", default: "junit.xml" },
-      entry: { type: "string", multiple: true, default: ["src/server.js"] },
-      "timeout-ms": { type: "string", default: "600000" },
-      "sandbox-timeout-ms": { type: "string", default: "300000" },
-      "secret-env": { type: "string", multiple: true, default: [] },
-    },
-  });
-  if (!values.findings) throw new UsageError("--findings is required (the Sonar Hunter does not exist yet)");
-  const fixerChoice = values.fixer as FixerChoice;
-  if (!FIXERS.includes(fixerChoice)) throw new UsageError(`--fixer must be one of: ${FIXERS.join(", ")}`);
-
-  loadDotEnv();
-  const cfg = loadAuditConfig();
-  const findings = readFindings(values.findings);
-  const runId = values["run-id"] ?? `night-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-  const repoDir = resolveAllowedDir(values.target);
-
-  const fixer: FixerConfig = {
-    repoDir,
-    worktreeRoot: resolveAllowedDir(values.worktrees),
-    baseRef: values["base-ref"],
-    timeoutMs: positiveInt("timeout-ms", values["timeout-ms"]),
-    secretEnv: values["secret-env"],
-    transientRetries: 0,
-    ...(fixerChoice === "tirion"
-      ? {}
-      : { tirionBin: resolveAllowedDir("scripts/standin-fixer.mjs"), tirionArgs: [`--standin=${fixerChoice.slice("standin-".length)}`] }),
-  };
-  const sandbox: SandboxConfig = {
-    image: values.image,
-    prepareCommand: values["prepare-command"],
-    testCommand: values["test-command"],
-    junitPath: values.junit,
-    timeoutMs: positiveInt("sandbox-timeout-ms", values["sandbox-timeout-ms"]),
-    cpus: "2",
-    memory: "2g",
-  };
-
-  console.log(`# night shift ${runId}: ${findings.length} finding(s) from ${values.findings}; fixer ${fixerChoice}${fixerChoice === "tirion" ? "" : " (STAND-IN, not Tirion)"}`);
-  console.log(`# ${describeConfig(cfg)}`);
-  const summary = await runOmega(findings, {
-    stateDir: resolveAllowedDir(values.state),
-    runsDir: values.runs,
-    runId,
-    concurrency: positiveInt("concurrency", values.concurrency),
-    remediation: { fixer, sandbox, validator: { entryPoints: values.entry } },
-    audit: { repoDir, config: cfg },
-    pr: { config: cfg },
-    report: { reportsDir: values.out ?? cfg.reportsDir, runId },
-  });
-
-  for (const o of summary.outcomes) {
-    console.log(`${o.finding_id}: ${o.disposition}${o.status ? ` (${o.status})` : ""}${o.pr?.proposal.url ? ` ${o.pr.proposal.url}` : ""}${o.error ? ` - ${o.error}` : ""}`);
-  }
-  if (summary.report) {
-    console.log(summary.report.headline);
-    console.log(`Morning Report: ${summary.report.markdown_path}`);
-  } else {
-    console.error(`Morning Report not written: ${summary.report_error ?? "unknown error"}`);
-    process.exitCode = 1;
+function hunterSettings(env: NodeJS.ProcessEnv): { hostUrl: string; token: string | null; organization: string | null } {
+  try {
+    const cfg = loadAuditConfig(env);
+    return { hostUrl: cfg.sonar.hostUrl, token: cfg.sonar.token, organization: cfg.sonar.organization };
+  } catch {
+    return { hostUrl: DEFAULT_SONAR_HOST, token: env.SONAR_TOKEN?.trim() || null, organization: null };
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  if (err instanceof UsageError) console.error(USAGE);
-  process.exitCode = 2;
-});
+async function liveQueue(projectKey: string, env: NodeJS.ProcessEnv): Promise<HuntResult> {
+  const s = hunterSettings(env);
+  return hunt({ projectKey, ...s, log: (l) => warn(`hunter: ${l}`) });
+}
+
+function defaultStateDir(flag: string | undefined, env: NodeJS.ProcessEnv): string {
+  return resolveAllowedDir(flag ?? env.NIGHTWATCH_STATE_DIR?.trim() ?? ".nightwatch/state");
+}
+
+function printReport(report: NightShiftReport, runsDir: string): void {
+  for (const line of formatReport(report, process.env).split("\n")) say(line);
+  say(`# summary written to ${writeSummary(report, runsDir, process.env)}`);
+}
+
+async function main(): Promise<number> {
+  const { values, positionals } = parseArgs({ options: NIGHT_SHIFT_CLI_OPTIONS, allowPositionals: true });
+  if (values.help) {
+    say(USAGE);
+    return 0;
+  }
+
+  // .env fills only variables that are unset; its values are never printed, only how many were loaded.
+  const dotenv = values.dotenv ?? ".env";
+  const loaded = loadDotEnv(dotenv);
+  say(`# ${Number(loaded.length)} variable(s) loaded from ${dotenv}`);
+
+  const findingsPath = values.findings ?? positionals[0];
+  const projectKey = findingsPath ? values["from-sonar"] : (values["from-sonar"] ?? process.env.SONAR_PROJECT_KEY?.trim());
+  if (findingsPath && values["from-sonar"]) throw new UsageError("use --findings or --from-sonar, not both");
+  if (!findingsPath && !projectKey) throw new UsageError("--findings <file> or --from-sonar <projectKey> (or SONAR_PROJECT_KEY) is required");
+  if (projectKey !== undefined && !isProjectKey(projectKey)) throw new UsageError("--from-sonar: not a SonarCloud project key");
+  const source = findingsPath ?? `sonar:${projectKey}`;
+
+  if (values["hunt-only"]) {
+    if (!projectKey) throw new UsageError("--hunt-only needs --from-sonar <projectKey>");
+    const result = await liveQueue(projectKey, process.env);
+    const path = writeQueue(defaultStateDir(values.state, process.env), result);
+    for (const line of formatHunt(result)) say(line);
+    say(`# queue saved to ${path}`);
+    return 0;
+  }
+
+  const { options: checked, problems, settings } = resolveNightShiftConfig(values, process.env);
+  for (const line of printableSettings(settings, process.env)) say(`# ${line}`);
+
+  if (values["dry-run"]) {
+    let records: unknown[];
+    if (projectKey) {
+      const result = await liveQueue(projectKey, process.env);
+      for (const line of formatHunt(result)) say(line);
+      records = result.queue;
+    } else {
+      records = readFindingsFile(findingsPath as string);
+    }
+    const ingest = ingestRecords(records);
+    say(`# dry run: ${Number(ingest.total)} record(s), ${Number(ingest.findings.length)} would be queued, ${Number(ingest.rejected.length)} rejected`);
+    for (const r of ingest.rejected) say(`  rejected #${r.index}${r.key ? ` (${r.key})` : ""}: ${r.reason}`);
+    for (const k of ingest.rewrittenKeys) say(`  key rewritten #${k.index}: ${JSON.stringify(k.from)} -> ${k.to}`);
+    for (const f of ingest.findings) say(`  queue ${f.key}  ${f.type} ${f.severity}  ${f.rule}  ${f.file}:${f.line_range.start}-${f.line_range.end}`);
+    for (const p of problems) say(`# would not run yet: ${p}`);
+    return 0;
+  }
+  if (!checked) {
+    for (const p of problems) warn(`error: ${p}`);
+    warn("nothing was run");
+    return 2;
+  }
+
+  // --- the full flow: fixer choice, PR step and Morning Report on top of the checked settings ---
+  const fixerChoice = values.fixer ?? "tirion";
+  if (!(FIXERS as readonly string[]).includes(fixerChoice)) throw new UsageError(`--fixer must be one of: ${FIXERS.join(", ")}`);
+  const pollIntervalMs = positiveNumber("poll-interval-ms", values["poll-interval-ms"], DEFAULT_POLL_INTERVAL_MS, true) as number;
+  const maxHours = positiveNumber("max-hours", values["max-hours"], undefined, false);
+  const runId = checked.runId ?? `night-${new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-")}`;
+  const auditConfig = checked.audit.config;
+  const base: OmegaOptions = {
+    ...checked,
+    runId,
+    remediation: {
+      ...checked.remediation,
+      ...(fixerChoice === "tirion" || !checked.remediation?.fixer
+        ? {}
+        : {
+            fixer: {
+              ...checked.remediation.fixer,
+              tirionBin: resolve(import.meta.dirname, "standin-fixer.mjs"),
+              tirionArgs: [`--standin=${fixerChoice.slice("standin-".length)}`],
+            },
+          }),
+    },
+  };
+  const opts = withDeliverables(base, values.out ?? auditConfig.reportsDir);
+  const runsDir = opts.runsDir ?? "runs";
+  const reportsDir = opts.report?.reportsDir as string;
+
+  const heartbeat = new Heartbeat({
+    path: values.heartbeat ?? process.env.NW_HEARTBEAT_FILE?.trim() ?? DEFAULT_HEARTBEAT_FILE,
+    runId,
+    runsDir,
+    env: process.env,
+  });
+  const finalReport = (): void => {
+    const r = writeReport({ stateDir: opts.stateDir, runsDir, runId, reportsDir, root: process.cwd(), env: process.env });
+    say(`Morning Report: ${r.markdownPath}`);
+  };
+
+  // SIGTERM / SIGINT: stop polling; give the finding in flight a short grace period, then write the report and exit 0.
+  const stop = new AbortController();
+  const onSignal = (sig: NodeJS.Signals): void => {
+    if (stop.signal.aborted) return;
+    say(`# ${sig}: stopping; the next start resumes from the saved state`);
+    stop.abort();
+    setTimeout(() => {
+      try {
+        finalReport();
+      } catch (err) {
+        warn(`Morning Report not written: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      heartbeat.stop(`exit on ${sig}`);
+      process.exit(0);
+    }, SHUTDOWN_GRACE_MS).unref();
+  };
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+
+  say(`# night shift ${runId}: source ${source}; fixer ${fixerChoice}${fixerChoice === "tirion" ? "" : " (STAND-IN, not Tirion)"}${values.loop ? `; loop every ${pollIntervalMs} ms${maxHours ? `, at most ${maxHours} h` : ""}` : ""}`);
+  say(`# heartbeat: ${heartbeat.path}`);
+  heartbeat.start();
+
+  const poll = async (): Promise<FindingRecord[]> => {
+    if (!projectKey) return ingestRecords(readFindingsFile(findingsPath as string)).findings;
+    const result = await liveQueue(projectKey, process.env);
+    const path = writeQueue(opts.stateDir, result);
+    say(`# hunter: ${Number(result.queue.length)} queued (${Number(result.fetched.vulnerabilities)} vulnerabilities, ${Number(result.fetched.hotspots)} hotspots${result.complete ? "" : ", INCOMPLETE"}); saved to ${path}`);
+    return result.queue;
+  };
+
+  try {
+    if (values.loop) {
+      const result = await runLoop({
+        runId,
+        stateDir: opts.stateDir,
+        runsDir,
+        pollIntervalMs,
+        ...(maxHours === undefined ? {} : { maxHours }),
+        poll,
+        work: async (findings) => {
+          const sum = await runOmega(findings, opts);
+          for (const o of sum.outcomes) say(`${o.finding_id}: ${o.disposition}${o.status ? ` (${o.status})` : ""}${o.error ? ` - ${o.error}` : ""}`);
+          if (sum.report) say(sum.report.headline);
+          return sum;
+        },
+        finalReport,
+        signal: stop.signal,
+        env: process.env,
+        say: (l) => say(`# ${l}`),
+      });
+      say(`# loop ended (${result.stopped_by}): ${result.polls} poll(s), ${result.errors} error(s)`);
+      return 0;
+    }
+
+    const records = await poll();
+    const report = await runNightShiftRecords(records, source, opts);
+    printReport(report, runsDir);
+    if (report.omega.report) {
+      say(report.omega.report.headline);
+      say(`Morning Report: ${report.omega.report.markdown_path}`);
+    } else {
+      warn(`Morning Report not written: ${report.omega.report_error ?? "unknown error"}`);
+      return stop.signal.aborted ? 0 : 1;
+    }
+    return stop.signal.aborted ? 0 : exitCodeFor(report);
+  } finally {
+    heartbeat.stop("run finished");
+  }
+}
+
+main().then(
+  (code) => {
+    process.exitCode = code;
+    // Signal handlers and timers must not keep a finished run alive.
+    process.removeAllListeners("SIGTERM");
+    process.removeAllListeners("SIGINT");
+  },
+  (err: unknown) => {
+    warn(`error: ${err instanceof Error ? err.message : String(err)}`);
+    if (err instanceof UsageError) warn(USAGE);
+    process.exitCode = 2;
+  },
+);
