@@ -214,6 +214,15 @@ test("unreadable output, a hang, a missing binary and a bad base ref all fail cl
   assert.match(badRef.result.reason, /could not make a clean branch/);
 });
 
+test("a clean branch is made even when an earlier run's worktree elsewhere still holds the branch", () => {
+  const c = cfg("edit");
+  const first = prepareCleanBranch(c, "F3");
+  const second = prepareCleanBranch({ ...c, worktreeRoot: join(dirname(c.worktreeRoot), "trees-2") }, "F3");
+  assert.equal(second.branch, first.branch);
+  assert.equal(existsSync(first.worktree), false);
+  assert.equal(execFileSync("git", ["-C", second.worktree, "branch", "--show-current"], { encoding: "utf8" }).trim(), first.branch);
+});
+
 test("discardBranch removes the worktree and branch even when the folder is already gone", () => {
   const c = cfg("edit");
   const { branch, worktree } = prepareCleanBranch(c, "F2");

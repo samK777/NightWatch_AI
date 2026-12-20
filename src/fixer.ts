@@ -184,6 +184,17 @@ function git(dir: string, args: string[], timeout = 60_000): string {
   return execFileSync(gitBin(), ["-C", dir, ...args], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"], env: safeEnv() });
 }
 
+/** Paths of the worktrees that have exactly `branch` checked out. */
+function worktreesHolding(repoDir: string, branch: string): string[] {
+  const holders: string[] = [];
+  let path: string | null = null;
+  for (const line of git(repoDir, ["worktree", "list", "--porcelain"]).split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+    else if (line === `branch refs/heads/${branch}` && path) holders.push(path);
+  }
+  return holders;
+}
+
 /** Removes any partial worktree and branch for this finding, then makes a fresh one from baseRef. */
 export function prepareCleanBranch(cfg: FixerConfig, findingId: string): { branch: string; worktree: string } {
   const branch = fixBranchName(findingId);
@@ -195,6 +206,16 @@ export function prepareCleanBranch(cfg: FixerConfig, findingId: string): { branc
       git(cfg.repoDir, ["worktree", "remove", "--force", worktree]);
     } catch {
       rmSync(worktree, { recursive: true, force: true });
+    }
+  }
+  git(cfg.repoDir, ["worktree", "prune"]);
+  // A worktree elsewhere (an earlier run with another worktree root) may still hold this branch.
+  for (const holder of worktreesHolding(cfg.repoDir, branch)) {
+    if (holder === worktree) continue;
+    try {
+      git(cfg.repoDir, ["worktree", "remove", "--force", holder]);
+    } catch {
+      // left for `git worktree prune`; branch -D below then reports the problem
     }
   }
   git(cfg.repoDir, ["worktree", "prune"]);
