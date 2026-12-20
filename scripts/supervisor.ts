@@ -19,7 +19,8 @@
  *   --no-caffeinate        do not keep the Mac awake
  *
  * State and runs folders come from the runner's --state and --runs, else NIGHTWATCH_STATE_DIR / NIGHTWATCH_RUNS_DIR,
- * else .nightwatch/state and runs (the runner's own resolution). The heartbeat file defaults to the runner's --heartbeat.
+ * including --dotenv FILE (default .env), else .nightwatch/state and runs. Only one supervisor per state folder.
+ * The heartbeat file defaults to the runner's --heartbeat.
  * SIGTERM/SIGINT stop the runner and exit without a restart; SIGHUP is ignored.
  */
 import { parseArgs } from "node:util";
@@ -85,7 +86,7 @@ function main(): void {
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));
 
-  console.log(`# supervisor ${process.pid}: run ${sup.runId}, state ${sup.statePath}`);
+  console.log(`# supervisor ${process.pid}: run ${sup.runId}`);
   void sup.start().catch((err: unknown) => {
     console.error(`supervisor: ${(err as Error).message}`);
     process.exitCode = 1;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -37,7 +37,7 @@ async function waitFor<T>(what: string, fn: () => T | undefined | false, timeout
 const lines = (file: string): string[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
 const starts = (dir: string) =>
   lines(join(dir, "starts.jsonl"))
-    .map((l) => JSON.parse(l) as { pid?: number; run_id?: string; deadline?: string; heartbeat?: string; path?: string; term?: number })
+    .map((l) => JSON.parse(l) as { pid?: number; run_id?: string; deadline?: string; heartbeat?: string; state?: string; runs?: string; hasProbe?: boolean; path?: string; term?: number })
     .filter((s) => s.pid !== undefined);
 const logEntries = (runs: string, runId: string) => lines(join(runs, `${runId}.jsonl`)).map((l) => JSON.parse(l) as Record<string, unknown>);
 
@@ -90,6 +90,132 @@ test("state, runs and heartbeat resolve like the runner: its flag, then NIGHTWAT
   assert.equal(fromFlags.stateDir, t.state);
   assert.equal(fromFlags.runsDir, t.runs);
   assert.equal(fromFlags.heartbeatFile, t.heartbeat);
+});
+
+test("default .env fills missing paths relative to the working directory", () => {
+  const t = tmp();
+  writeFileSync(join(t.dir, ".env"), "NIGHTWATCH_STATE_DIR=state\nNIGHTWATCH_RUNS_DIR=custom-runs\n");
+  const cwd = process.cwd();
+  try {
+    process.chdir(t.dir);
+    const sup = new Supervisor({ env: {} });
+    assert.equal(sup.stateDir, join(process.cwd(), "state"));
+    assert.equal(sup.runsDir, join(process.cwd(), "custom-runs"));
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+test("dotenv paths are pinned for every child, without importing other dotenv values into Node", async () => {
+  const t = tmp();
+  const file = join(t.dir, "runner.env");
+  writeFileSync(file, `NIGHTWATCH_STATE_DIR=${t.state}\nNIGHTWATCH_RUNS_DIR=${t.runs}\nNW_DOTENV_PROBE=${SECRET}\n`);
+  const env = { TMPDIR: tmpdir(), NIGHTWATCH_STATE_DIR: " " };
+  const childArgs = ["--dir", t.dir, `--dotenv=${file}`];
+  const sup = supervisor(t, "beat", { childArgs, env });
+  assert.equal(sup.stateDir, t.state);
+  assert.equal(sup.runsDir, t.runs);
+  assert.deepEqual(env, { TMPDIR: tmpdir(), NIGHTWATCH_STATE_DIR: " " });
+  const override = join(t.dir, "override");
+  const other = supervisor(t, "beat", { childArgs: [...childArgs, "--runs", override], env: { NIGHTWATCH_STATE_DIR: override } });
+  assert.deepEqual([other.stateDir, other.runsDir], [override, override]);
+  assert.throws(() => supervisor(t, "beat", { stateDir: override }), /differs/);
+  writeFileSync(file, `NIGHTWATCH_STATE_DIR=${override}\n`);
+  const done = sup.start();
+  try {
+    const s = await waitFor("runner", () => starts(t.dir)[0]);
+    assert.deepEqual([s.state, s.runs, s.hasProbe], [t.state, t.runs, false]);
+  } finally {
+    await sup.stop();
+    await done;
+  }
+  for (const path of [sup.statePath, join(t.runs, `${sup.runId}.jsonl`), join(t.runs, "night-shift.log")]) {
+    assert.ok(!readFileSync(path, "utf8").includes(SECRET));
+  }
+});
+
+test("concurrent starts cannot steal ownership, stop the winner or overwrite its state", async () => {
+  const t = tmp();
+  const first = supervisor(t, "beat");
+  const second = supervisor(t, "beat");
+  const done = first.start();
+  try {
+    await assert.rejects(second.start(), /lock/);
+    await assert.rejects(first.start(), /already started/);
+    const pid = await waitFor("winner", () => starts(t.dir)[0]?.pid);
+    const saved = readFileSync(first.statePath, "utf8");
+    await second.stop();
+    await assert.rejects(supervisor(t, "beat", { newRun: true }).start(), /lock/);
+    assert.equal(readFileSync(first.statePath, "utf8"), saved);
+    process.kill(pid, 0);
+    assert.equal(starts(t.dir).length, 1);
+  } finally {
+    await first.stop();
+    await done;
+  }
+});
+
+test("unverified live runners and unreadable or interrupted launch records block even a different run", async () => {
+  const t = tmp();
+  mkdirSync(t.state);
+  mkdirSync(join(t.dir, "hb"));
+  const file = join(t.state, "supervisor.json");
+  for (const raw of ["{", '{"run_id":"old","child_pid":-3}', '{"run_id":"old","child_pid":null,"launching":true}']) {
+    writeFileSync(file, raw);
+    assert.throws(() => supervisor(t, "beat"), /saved supervisor state/);
+  }
+  const child = spawn(process.execPath, [CHILD, "--dir", t.dir, "--mode", "hang"], {
+    detached: true, stdio: "ignore", env: { TMPDIR: tmpdir(), NW_RUN_ID: "old", NW_HEARTBEAT_FILE: t.heartbeat },
+  });
+  const exit = new Promise((resolve) => child.once("exit", resolve));
+  try {
+    const pid = await waitFor("original", () => starts(t.dir)[0]?.pid);
+    const saved = JSON.stringify({ run_id: "old", child_pid: pid });
+    writeFileSync(file, saved);
+    for (const hb of [null, {}, { pid, run_id: "old", ts: new Date(0) }, { pid, run_id: "wrong", ts: new Date() },
+      { pid, run_id: "old", ts: new Date(Date.now() + 60_000) }, { pid: pid + 1, run_id: "old", ts: new Date() }]) {
+      if (hb) writeFileSync(t.heartbeat, JSON.stringify(hb));
+      const sup = supervisor(t, "beat", { newRun: true });
+      await assert.rejects(sup.start(), /heartbeat/);
+      await sup.stop();
+      assert.equal(readFileSync(file, "utf8"), saved);
+      process.kill(pid, 0);
+    }
+    assert.equal(starts(t.dir).length, 1);
+  } finally {
+    child.kill("SIGKILL");
+    await exit;
+  }
+});
+
+test("CLI ownership survives contention and releases on SIGKILL for verified orphan recovery", { timeout: 15000 }, async () => {
+  const t = tmp();
+  const args = ["scripts/supervisor.ts", "--no-caffeinate", "--script", CHILD, "--heartbeat", t.heartbeat, "--",
+    "--dir", t.dir, "--state", t.state, "--runs", t.runs, "--run-id", "old"];
+  const cli = spawn(process.execPath, args, { stdio: "ignore" });
+  const exited = new Promise((resolve) => cli.once("exit", resolve));
+  let replacement: Supervisor | undefined;
+  try {
+    const pid = await waitFor("heartbeat", () => existsSync(t.heartbeat) && starts(t.dir)[0]?.pid);
+    await assert.rejects(supervisor(t, "beat").start(), /lock/);
+    cli.kill("SIGKILL");
+    await exited;
+    replacement = supervisor(t, "beat", { newRun: true });
+    const done = replacement.start();
+    await Promise.race([done, waitFor("replacement", () => starts(t.dir)[1]?.pid)]);
+    assert.equal(starts(t.dir)[1].run_id, "sup-test");
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.ok(lines(join(t.dir, "starts.jsonl")).some((l) => l.includes(`"term":${pid}`)));
+    await replacement.stop();
+    await done;
+  } finally {
+    cli.kill("SIGKILL");
+    await exited;
+    await replacement?.stop();
+    for (const { pid } of starts(t.dir)) {
+      try { if (pid) process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+    }
+  }
 });
 
 test("conflicting heartbeat flags are rejected before launch", () => {
