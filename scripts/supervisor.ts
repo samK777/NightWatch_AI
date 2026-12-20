@@ -7,7 +7,7 @@
  * Supervisor options:
  *   --run-id ID            run id (default: the runner's --run-id, else the saved one, else a new one)
  *   --new-run              ignore the saved run id and start a new run
- *   --heartbeat FILE       heartbeat file (default .night-shift/heartbeat.json)
+ *   --heartbeat FILE       heartbeat file (default the runner's --heartbeat, else .night-shift/heartbeat.json)
  *   --watchdog-ms N        kill and restart after N ms without a heartbeat (default 600000)
  *   --check-ms N           heartbeat check interval (default 5000)
  *   --restart-delay-ms N   delay before a restart (default 1000), doubled per rapid crash
@@ -18,7 +18,8 @@
  *   --script FILE          runner script (default scripts/night-shift.ts)
  *   --no-caffeinate        do not keep the Mac awake
  *
- * State and runs folders come from the runner's --state and --runs (defaults .e2e/state, runs).
+ * State and runs folders come from the runner's --state and --runs, else NIGHTWATCH_STATE_DIR / NIGHTWATCH_RUNS_DIR,
+ * else .nightwatch/state and runs (the runner's own resolution). The heartbeat file defaults to the runner's --heartbeat.
  * SIGTERM/SIGINT stop the runner and exit without a restart; SIGHUP is ignored.
  */
 import { parseArgs } from "node:util";

@@ -28,7 +28,8 @@ import { RunLog } from "./runlog.ts";
 
 export const DEFAULT_SCRIPT = "scripts/night-shift.ts";
 export const DEFAULT_HEARTBEAT_FILE = ".night-shift/heartbeat.json";
-export const DEFAULT_STATE_DIR = ".e2e/state";
+/** The runner's own default (src/nightshift.ts), so both read the same folder when --state is not given. */
+export const DEFAULT_STATE_DIR = ".nightwatch/state";
 export const DEFAULT_RUNS_DIR = "runs";
 export const CAFFEINATE_BIN = "/usr/bin/caffeinate";
 export const SUPERVISOR_STATE_FILE = "supervisor.json";
@@ -46,9 +47,9 @@ export interface SupervisorOptions {
   runId?: string;
   /** Ignore the saved run id and start a new run. */
   newRun?: boolean;
-  /** Default: the runner's --state, else .e2e/state. */
+  /** Default: the runner's --state, else NIGHTWATCH_STATE_DIR, else .nightwatch/state (the runner's resolution). */
   stateDir?: string;
-  /** Default: the runner's --runs, else runs. */
+  /** Default: the runner's --runs, else NIGHTWATCH_RUNS_DIR, else runs. */
   runsDir?: string;
   heartbeatFile?: string;
   watchdogMs?: number;
@@ -195,9 +196,12 @@ export class Supervisor {
     this.#env = options.env ?? process.env;
     this.#output = options.output;
     this.script = allowedFile(options.script ?? DEFAULT_SCRIPT);
-    this.stateDir = resolveAllowedDir(options.stateDir ?? optionValue(this.childArgs, "state") ?? DEFAULT_STATE_DIR);
-    this.runsDir = resolveAllowedDir(options.runsDir ?? optionValue(this.childArgs, "runs") ?? DEFAULT_RUNS_DIR);
-    this.heartbeatFile = allowedFile(options.heartbeatFile ?? DEFAULT_HEARTBEAT_FILE);
+    // Same resolution order as the runner (flag > environment > default), so supervisor and runner never disagree.
+    const fromEnv = (name: string): string | undefined => this.#env[name]?.trim() || undefined;
+    this.stateDir = resolveAllowedDir(options.stateDir ?? optionValue(this.childArgs, "state") ?? fromEnv("NIGHTWATCH_STATE_DIR") ?? DEFAULT_STATE_DIR);
+    this.runsDir = resolveAllowedDir(options.runsDir ?? optionValue(this.childArgs, "runs") ?? fromEnv("NIGHTWATCH_RUNS_DIR") ?? DEFAULT_RUNS_DIR);
+    // The runner prefers its own --heartbeat over NW_HEARTBEAT_FILE, so the watchdog must watch that file too.
+    this.heartbeatFile = allowedFile(options.heartbeatFile ?? optionValue(this.childArgs, "heartbeat") ?? DEFAULT_HEARTBEAT_FILE);
     this.statePath = resolveInside(this.stateDir, SUPERVISOR_STATE_FILE);
     this.#o = {
       watchdogMs: options.watchdogMs ?? 600_000,

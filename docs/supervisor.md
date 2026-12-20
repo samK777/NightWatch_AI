@@ -9,8 +9,10 @@ npm run supervise -- --watchdog-ms 300000 -- --loop --from-sonar <project-key> -
 ```
 
 Everything after the second `--` goes to the runner unchanged. Supervisor options are listed in
-`scripts/supervisor.ts`. State and run-log folders come from the runner's `--state` and `--runs`, with
-the defaults `.e2e/state` and `runs`.
+`scripts/supervisor.ts`. State and run-log folders come from the runner's `--state` and `--runs`, else
+`NIGHTWATCH_STATE_DIR` / `NIGHTWATCH_RUNS_DIR`, else `.nightwatch/state` and `runs`. That is the runner's own order,
+so both read the same folders. The heartbeat file is the supervisor's `--heartbeat`, else the runner's `--heartbeat`,
+else `.night-shift/heartbeat.json`.
 
 ## What it does
 

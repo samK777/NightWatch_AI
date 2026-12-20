@@ -72,6 +72,26 @@ test("unsafe run ids and folders outside the allowed roots are refused", () => {
   assert.throws(() => new Supervisor({ script: CHILD, childArgs: ["--state", t.state, "--runs", t.runs], watchdogMs: 0, caffeinate: false }), /positive integer/);
 });
 
+test("state, runs and heartbeat resolve like the runner: its flag, then NIGHTWATCH_* variables, then its defaults", () => {
+  const t = tmp();
+  const bare = new Supervisor({ script: CHILD, env: {}, caffeinate: false });
+  assert.equal(bare.stateDir, join(process.cwd(), ".nightwatch/state"));
+  assert.equal(bare.runsDir, join(process.cwd(), "runs"));
+  assert.equal(bare.heartbeatFile, join(process.cwd(), ".night-shift/heartbeat.json"));
+  const fromEnv = new Supervisor({ script: CHILD, env: { NIGHTWATCH_STATE_DIR: t.state, NIGHTWATCH_RUNS_DIR: t.runs }, caffeinate: false });
+  assert.equal(fromEnv.stateDir, t.state);
+  assert.equal(fromEnv.runsDir, t.runs);
+  const fromFlags = new Supervisor({
+    script: CHILD,
+    childArgs: ["--state", t.state, "--runs", t.runs, "--heartbeat", t.heartbeat],
+    env: { NIGHTWATCH_STATE_DIR: "/etc/ignored", NIGHTWATCH_RUNS_DIR: "/etc/ignored" },
+    caffeinate: false,
+  });
+  assert.equal(fromFlags.stateDir, t.state);
+  assert.equal(fromFlags.runsDir, t.runs);
+  assert.equal(fromFlags.heartbeatFile, t.heartbeat);
+});
+
 test("a crashed runner is restarted within 5 s, with run id, heartbeat file and a fixed PATH", async () => {
   const t = tmp();
   const sup = supervisor(t, "crash", {}, ["--after", "200"]);
