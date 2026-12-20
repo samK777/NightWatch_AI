@@ -123,3 +123,74 @@ so the handoff so far travels in the checkpoint. The saver writes `{workflowRunI
 The runner is built with `journal: false` on purpose: the in-flight step must re-run on resume (the Fixer
 always starts again on a clean branch), and a process-wide journal would refuse to re-run it. So the
 `OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT` warning the recipe mentions is not printed.
+
+## SonarQube Cloud Web API (the Hunter)
+
+`src/hunter.ts` uses only the two calls below. Quotes were read on 2026-12-20.
+
+Source: https://docs.sonarsource.com/sonarqube-cloud/appendices/web-api, "Authenticating to the Web API":
+
+> To authenticate to the Web API, use the bearer authentication scheme. With this scheme, a SonarQube Cloud token is used:
+> […] The token is provided through the `Authorization: Bearer <myToken>` header.
+
+Same page, "Sending an API request" (host) and "Taking into account the API rate limiting":
+
+> | EU | `sonarcloud.io` | `api.sonarcloud.io` |
+
+> Your API calls will fail with a 429 status code when the rate limit has been reached. If this happens, wait a few
+> minutes before retrying the operation.
+
+Source: https://api-docs.sonarsource.com/content/cloud/v1/openapi/apiissues/api_issues_search (`GET /api/issues/search`):
+
+> Search for issues. Requires the 'Browse' permission on the specified project(s).
+
+> componentKeys array of strings — Comma-separated list of component keys. Retrieve issues associated to a specific
+> list of components (and all its descendants). A component can be a project, directory or file.
+
+> types array of strings deprecated — Comma-separated list of types. Items Enum: "CODE_SMELL" "BUG" "VULNERABILITY"
+
+> resolved string — To match resolved or unresolved issues. Enum: "true" "false" "yes" "no"
+
+> organization string — Organization key
+
+> p integer — 1-based page number. Default: 1
+
+> ps integer, <= 500 — Page size. Must be greater than 0 and less or equal than 500. Default: 50
+
+> severities array of strings deprecated — Comma-separated list of severities. Items Enum: "INFO" "MINOR" "MAJOR" "CRITICAL" "BLOCKER"
+
+> Response […] `{ "paging" : { "pageIndex" : 1 , "pageSize" : 100 , "total" : 1 } , "issues" : [ { … } ] , … }`
+
+Source: https://api-docs.sonarsource.com/content/cloud/v1/openapi/apihotspots/api_hotspots_search (`GET /api/hotspots/search`):
+
+> Search for Security Hotpots.
+
+> projectKey string — Key of the project or application. This parameter is required unless hotspots is provided.
+
+> status string — If 'projectKey' is provided, only Security Hotspots with the specified status are returned.
+> Enum: "TO_REVIEW" "REVIEWED"
+
+> p integer — 1-based page number. Default: 1
+
+> ps integer — Page size. Must be greater than 0. Default: 100
+
+> Response […] `{ "paging" : { "pageIndex" : 1 , "pageSize" : 100 , "total" : 3 } , "hotspots" : [ … ] , "components" : [ … ] }`
+
+Field names in the items (`key`, `rule`/`ruleKey`, `type`, `severity`, `component`, `line`, `textRange`, `status`,
+`message`, `effort`, `securityCategory`, `vulnerabilityProbability`) are from the documented response examples,
+`GET https://sonarcloud.io/api/webservices/response_example?controller=api/issues&action=search` and
+`...?controller=api/hotspots&action=search` (endpoint listed at
+https://api-docs.sonarsource.com/content/cloud/v1/openapi/apiwebservices/api_webservices_response_example). The issue
+example shows `"effort": "2h1min"` and `"textRange": { "startLine": 2, "endLine": 2, … }`; the hotspot example shows
+`"vulnerabilityProbability": "LOW"`, `"securityCategory": "others"`, `"status": "TO_REVIEW"` and `"ruleKey"`.
+
+How the Hunter uses them:
+
+* `GET api/issues/search?componentKeys=<key>&types=VULNERABILITY&resolved=false&ps=500&p=<n>[&organization=<org>]`
+* `GET api/hotspots/search?projectKey=<key>&status=TO_REVIEW&ps=100&p=<n>` (no maximum page size is documented, so the
+  documented default is used)
+* Pages until `paging.total` items have arrived (or a page is empty); a stop at 100 pages is our own guard, not an API limit.
+* `types` and `severities` are marked deprecated in the reference but still documented; the hotspots endpoint page is
+  marked deprecated too. Both answered on 2026-12-20 (evidence/hunter-live.txt).
+* Retries on 429 follow the rate-limit note above (backoff, capped); 5xx and network errors are our own transient
+  policy, not a documented API rule.
