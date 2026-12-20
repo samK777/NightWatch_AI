@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd agent for the NightWatch crew supervisor (src/supervisor.ts). Template: scripts/install-launchd.sh
+  fills @REPO_DIR@, @NODE_BIN@ and @PROGRAM_ARGS@ and installs it in ~/Library/LaunchAgents.
+  launchd starts it at login/boot (RunAtLoad) and again if the supervisor itself dies (KeepAlive),
+  at most every 5 s (ThrottleInterval).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nightwatch.crew</string>
+  <key>WorkingDirectory</key>
+  <string>@REPO_DIR@</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@NODE_BIN@</string>
+    <string>@REPO_DIR@/scripts/supervisor.ts</string>
+@PROGRAM_ARGS@
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>@REPO_DIR@/runs/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>@REPO_DIR@/runs/launchd.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+</dict>
+</plist>

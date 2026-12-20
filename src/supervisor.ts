@@ -1,0 +1,472 @@
+/**
+ * Supervisor and watchdog for the night-shift runner, so an unattended run survives crashes, kill -9,
+ * hangs and reboots.
+ *
+ *  - spawns `node scripts/night-shift.ts <child args>` with NW_RUN_ID and NW_HEARTBEAT_FILE set, in its
+ *    own process group (a closed terminal's SIGHUP does not reach it);
+ *  - restarts it after any exit while not stopping: after `restartDelayMs` (1 s), doubling for each
+ *    rapid crash in a row (the child lived less than `rapidMs`), capped at `maxBackoffMs` (30 s);
+ *  - watchdog: when the heartbeat file has not moved for `watchdogMs` (10 min), SIGKILLs the child's
+ *    process group, which then restarts like any other exit;
+ *  - crash-loop guard: when the same finding is in flight (IN_FLIGHT_STATUSES) at more than
+ *    `crashLoopLimit` (3) crashes in a row, it is marked needs_human and the run goes on;
+ *  - keeps the Mac awake with /usr/bin/caffeinate -dimsu -w <child pid> while the child runs;
+ *  - stop(): SIGTERM to the child, SIGKILL to its group after `stopTimeoutMs`, no restart.
+ *
+ * Every event goes to runs/<run_id>.jsonl and runs/night-shift.log (src/runlog.ts, agent "system"). The
+ * restart counter, the crash streaks and the child pid are kept in <stateDir>/supervisor.json (atomic
+ * writes), so they survive the supervisor itself being restarted (launchd, reboot).
+ */
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import { IN_FLIGHT_STATUSES } from "./contracts.ts";
+import { assertSafeId, isSafeId, resolveAllowedDir, resolveInside, safeEnv } from "./paths.ts";
+import { readFindingState, statePath, writeJsonAtomic } from "./remediation.ts";
+import { RunLog } from "./runlog.ts";
+
+export const DEFAULT_SCRIPT = "scripts/night-shift.ts";
+export const DEFAULT_HEARTBEAT_FILE = ".night-shift/heartbeat.json";
+export const DEFAULT_STATE_DIR = ".e2e/state";
+export const DEFAULT_RUNS_DIR = "runs";
+export const CAFFEINATE_BIN = "/usr/bin/caffeinate";
+export const SUPERVISOR_STATE_FILE = "supervisor.json";
+const LOG_STEP = "1 of 1";
+/** finding_id of run-log lines about the process rather than a finding. */
+const NO_FINDING = "-";
+const STATE_SUFFIX = ".state.json";
+
+export interface SupervisorOptions {
+  /** Runner script, run with process.execPath. Default scripts/night-shift.ts. */
+  script?: string;
+  /** Arguments passed through to the runner (everything after `--`). */
+  childArgs?: string[];
+  /** Run id; default the runner's --run-id, else the saved one, else a new one. */
+  runId?: string;
+  /** Ignore the saved run id and start a new run. */
+  newRun?: boolean;
+  /** Default: the runner's --state, else .e2e/state. */
+  stateDir?: string;
+  /** Default: the runner's --runs, else runs. */
+  runsDir?: string;
+  heartbeatFile?: string;
+  watchdogMs?: number;
+  checkMs?: number;
+  restartDelayMs?: number;
+  maxBackoffMs?: number;
+  rapidMs?: number;
+  stopTimeoutMs?: number;
+  crashLoopLimit?: number;
+  /** Path of caffeinate, or false to not keep the machine awake. Default /usr/bin/caffeinate on macOS. */
+  caffeinate?: string | false;
+  /** Base environment for the runner (PATH is always replaced by SAFE_PATH). */
+  env?: NodeJS.ProcessEnv;
+  /** Where the runner's stdout/stderr go; default this process's stdout/stderr. */
+  output?: NodeJS.WritableStream;
+  now?: () => Date;
+}
+
+export interface SupervisorState {
+  run_id: string;
+  /** Runner starts after the first one, over every supervisor process of this run. */
+  restarts: number;
+  starts: number;
+  /** Consecutive crashes each in-flight finding was in flight for. */
+  crash_streak: Record<string, number>;
+  /** Pid of the running runner; null after it exited or was stopped. */
+  child_pid: number | null;
+  last_exit: { code: number | null; signal: string | null; at: string } | null;
+  updated_at: string;
+}
+
+/** Value of `--name X` or `--name=X` in args (the last one wins), or undefined. */
+export function optionValue(args: readonly string[], name: string): string | undefined {
+  const flag = `--${name}`;
+  let value: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") break;
+    if (a === flag && i + 1 < args.length) value = args[++i];
+    else if (a.startsWith(`${flag}=`)) value = a.slice(flag.length + 1);
+  }
+  return value;
+}
+
+/** Delay before the next start: base, doubled per rapid crash after the first, capped at max. */
+export function backoffDelay(rapidCrashes: number, baseMs: number, maxMs: number): number {
+  if (rapidCrashes <= 1) return Math.min(baseMs, maxMs);
+  return Math.min(maxMs, baseMs * 2 ** Math.min(rapidCrashes - 1, 20));
+}
+
+/** "exit code 1", "signal SIGKILL". */
+export function describeExit(code: number | null, signal: string | null): string {
+  return signal ? `signal ${signal}` : `exit code ${code ?? "unknown"}`;
+}
+
+/** A plain file path whose folder is under the allowed roots (src/paths.ts). */
+function allowedFile(file: string): string {
+  return resolveInside(resolveAllowedDir(dirname(file)), basename(file));
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Signals the process group of pid (the runner is its leader); falls back to the pid alone. */
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+function readJsonFile(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** Ids (file stems) of findings whose saved FindingState is in an in-flight status. */
+export function inFlightFindings(stateDir: string): string[] {
+  const dir = resolveAllowedDir(stateDir);
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const file of readdirSync(dir).sort((a, b) => a.localeCompare(b))) {
+    if (!file.endsWith(STATE_SUFFIX)) continue;
+    const stem = file.slice(0, -STATE_SUFFIX.length);
+    if (!isSafeId(stem)) continue;
+    const state = readFindingState(dir, stem);
+    if (state && IN_FLIGHT_STATUSES.includes(state.status)) out.push(stem);
+  }
+  return out;
+}
+
+/** Marks a finding needs_human with last_error, through the FindingState helpers (atomic write). */
+export function markNeedsHuman(stateDir: string, findingStem: string, lastError: string, now: Date): boolean {
+  const state = readFindingState(stateDir, findingStem);
+  if (!state) return false;
+  writeJsonAtomic(statePath(stateDir, findingStem), { ...state, status: "needs_human", last_error: lastError, updated_at: now.toISOString() });
+  return true;
+}
+
+export class Supervisor {
+  readonly runId: string;
+  readonly stateDir: string;
+  readonly runsDir: string;
+  readonly heartbeatFile: string;
+  readonly statePath: string;
+  readonly script: string;
+  readonly childArgs: readonly string[];
+  #state: SupervisorState;
+  readonly #log: RunLog;
+  readonly #o: Required<Pick<SupervisorOptions, "watchdogMs" | "checkMs" | "restartDelayMs" | "maxBackoffMs" | "rapidMs" | "stopTimeoutMs" | "crashLoopLimit">>;
+  readonly #caffeinate: string | false;
+  readonly #env: NodeJS.ProcessEnv;
+  readonly #output: NodeJS.WritableStream | undefined;
+  readonly #now: () => Date;
+  #child: ChildProcess | null = null;
+  #childStartedAt = 0;
+  #watchdog: NodeJS.Timeout | null = null;
+  #restartTimer: NodeJS.Timeout | null = null;
+  #killTimer: NodeJS.Timeout | null = null;
+  #watchdogFired = false;
+  #rapidCrashes = 0;
+  #stopping = false;
+  #stopped: Promise<void>;
+  #resolveStopped: () => void = () => {};
+
+  constructor(options: SupervisorOptions = {}) {
+    this.childArgs = [...(options.childArgs ?? [])];
+    this.#now = options.now ?? (() => new Date());
+    this.#env = options.env ?? process.env;
+    this.#output = options.output;
+    this.script = allowedFile(options.script ?? DEFAULT_SCRIPT);
+    this.stateDir = resolveAllowedDir(options.stateDir ?? optionValue(this.childArgs, "state") ?? DEFAULT_STATE_DIR);
+    this.runsDir = resolveAllowedDir(options.runsDir ?? optionValue(this.childArgs, "runs") ?? DEFAULT_RUNS_DIR);
+    this.heartbeatFile = allowedFile(options.heartbeatFile ?? DEFAULT_HEARTBEAT_FILE);
+    this.statePath = resolveInside(this.stateDir, SUPERVISOR_STATE_FILE);
+    this.#o = {
+      watchdogMs: options.watchdogMs ?? 600_000,
+      checkMs: options.checkMs ?? 5_000,
+      restartDelayMs: options.restartDelayMs ?? 1_000,
+      maxBackoffMs: options.maxBackoffMs ?? 30_000,
+      rapidMs: options.rapidMs ?? 60_000,
+      stopTimeoutMs: options.stopTimeoutMs ?? 30_000,
+      crashLoopLimit: options.crashLoopLimit ?? 3,
+    };
+    for (const [name, v] of Object.entries(this.#o)) {
+      if (!Number.isInteger(v) || v < 1) throw new RangeError(`${name} must be a positive integer`);
+    }
+    const defaultCaffeinate = process.platform === "darwin" && existsSync(CAFFEINATE_BIN) ? CAFFEINATE_BIN : false;
+    this.#caffeinate = options.caffeinate === undefined ? defaultCaffeinate : options.caffeinate;
+
+    const saved = this.#readState();
+    const childRunId = optionValue(this.childArgs, "run-id");
+    if (options.runId && childRunId && options.runId !== childRunId) {
+      throw new RangeError(`--run-id ${options.runId} differs from the runner's --run-id ${childRunId}`);
+    }
+    const reuse = options.newRun ? undefined : saved?.run_id;
+    const runId = options.runId ?? childRunId ?? reuse ?? `night-${this.#now().toISOString().replaceAll(":", "-").replaceAll(".", "-")}`;
+    this.runId = assertSafeId("run id", runId);
+    this.#state =
+      saved && saved.run_id === this.runId
+        ? saved
+        : { run_id: this.runId, restarts: 0, starts: 0, crash_streak: {}, child_pid: null, last_exit: null, updated_at: this.#now().toISOString() };
+    this.#log = new RunLog({ dir: this.runsDir, runId: this.runId, now: this.#now, env: this.#env });
+    this.#stopped = new Promise((resolve) => {
+      this.#resolveStopped = resolve;
+    });
+  }
+
+  /** A copy of the persisted state. */
+  get state(): SupervisorState {
+    return structuredClone(this.#state);
+  }
+
+  /** Pid of the running runner, or null. */
+  get childPid(): number | null {
+    return this.#child?.pid ?? null;
+  }
+
+  /** Starts the runner; the promise resolves once stop() has finished. */
+  async start(): Promise<void> {
+    await this.#reapOrphan();
+    this.#write("start", `supervisor started (pid ${process.pid}, restarts so far ${this.#state.restarts})`);
+    this.#spawnChild();
+    return this.#stopped;
+  }
+
+  /** Hard stop: SIGTERM to the runner, SIGKILL to its group after stopTimeoutMs, no restart. */
+  async stop(reason = "stop requested"): Promise<void> {
+    if (this.#stopping) return this.#stopped;
+    this.#stopping = true;
+    if (this.#restartTimer) clearTimeout(this.#restartTimer);
+    this.#restartTimer = null;
+    this.#write("stop", `stopping: ${reason}`);
+    const child = this.#child;
+    if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(child.pid, "SIGTERM");
+      } catch {
+        // Already gone; the exit handler finishes the stop.
+      }
+      const pid = child.pid;
+      this.#killTimer = setTimeout(() => killGroup(pid, "SIGKILL"), this.#o.stopTimeoutMs);
+    } else {
+      this.#finishStop();
+    }
+    return this.#stopped;
+  }
+
+  #finishStop(): void {
+    if (this.#killTimer) clearTimeout(this.#killTimer);
+    this.#killTimer = null;
+    this.#clearWatchdog();
+    this.#state.child_pid = null;
+    this.#saveState();
+    this.#write("stopped", `supervisor stopped (restarts ${this.#state.restarts})`);
+    this.#resolveStopped();
+  }
+
+  #readState(): SupervisorState | null {
+    const v = readJsonFile(this.statePath) as Partial<SupervisorState> | null;
+    if (!v || typeof v !== "object" || !isSafeId(v.run_id)) return null;
+    const n = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : 0);
+    const streak: Record<string, number> = {};
+    for (const [k, c] of Object.entries(v.crash_streak ?? {})) if (isSafeId(k)) streak[k] = n(c);
+    return {
+      run_id: v.run_id,
+      restarts: n(v.restarts),
+      starts: n(v.starts),
+      crash_streak: streak,
+      child_pid: typeof v.child_pid === "number" && Number.isInteger(v.child_pid) && v.child_pid > 1 ? v.child_pid : null,
+      last_exit: v.last_exit ?? null,
+      updated_at: typeof v.updated_at === "string" ? v.updated_at : "",
+    };
+  }
+
+  #saveState(): void {
+    this.#state.updated_at = this.#now().toISOString();
+    try {
+      writeJsonAtomic(this.statePath, this.#state);
+    } catch (err) {
+      this.#write("state error", `could not save supervisor state: ${(err as Error).message}`);
+    }
+  }
+
+  /** One run-log line (agent "system"); a log problem never stops the supervisor. */
+  #write(action: string, result: string, human?: string, findingId = NO_FINDING): void {
+    try {
+      this.#log.write({ agent: "system", finding_id: findingId, step: LOG_STEP, action, result }, human ?? result);
+    } catch {
+      // Logging must never kill the crew.
+    }
+  }
+
+  /** Heartbeat {ts, pid, run_id} of the current runner: its ts (else the file's mtime), or null. */
+  #lastBeat(pid: number): number | null {
+    try {
+      const v = readJsonFile(this.heartbeatFile) as { ts?: unknown; pid?: unknown } | null;
+      if (v && typeof v.pid === "number" && v.pid !== pid) return null;
+      const ts = v && typeof v.ts === "string" ? Date.parse(v.ts) : Number.NaN;
+      if (Number.isFinite(ts)) return ts;
+      return existsSync(this.heartbeatFile) ? statSync(this.heartbeatFile).mtimeMs : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A runner left behind by a supervisor that was killed: only when the heartbeat file names that very pid
+   * and is fresh (so a reused pid is never signalled), it gets SIGTERM, then SIGKILL to its group.
+   */
+  async #reapOrphan(): Promise<void> {
+    const pid = this.#state.child_pid;
+    if (pid === null || !isAlive(pid)) return;
+    const beat = this.#lastBeat(pid);
+    const hb = readJsonFile(this.heartbeatFile) as { pid?: unknown } | null;
+    if (hb?.pid !== pid || beat === null || this.#now().getTime() - beat > this.#o.watchdogMs) return;
+    this.#write("orphan stop", `stopping runner pid ${pid} left by an earlier supervisor`);
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      return;
+    }
+    const deadline = Date.now() + this.#o.stopTimeoutMs;
+    while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    if (isAlive(pid)) killGroup(pid, "SIGKILL");
+  }
+
+  #spawnChild(): void {
+    if (this.#stopping) return;
+    this.#restartTimer = null;
+    if (this.#state.starts > 0) {
+      this.#state.restarts++;
+      this.#write("restart", `restart ${this.#state.restarts}`, `restarted (restart ${this.#state.restarts})`);
+    }
+    mkdirSync(dirname(this.heartbeatFile), { recursive: true });
+    const env = safeEnv({ ...this.#env, NW_RUN_ID: this.runId, NW_HEARTBEAT_FILE: this.heartbeatFile });
+    const child = spawn(process.execPath, [this.script, ...this.childArgs], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    this.#child = child;
+    this.#childStartedAt = this.#now().getTime();
+    this.#watchdogFired = false;
+    const out = this.#output ?? process.stdout;
+    const err = this.#output ?? process.stderr;
+    child.stdout?.on("data", (b: Buffer) => this.#forward(out, b));
+    child.stderr?.on("data", (b: Buffer) => this.#forward(err, b));
+    let exited = false;
+    const onExit = (code: number | null, signal: string | null) => {
+      if (exited) return;
+      exited = true;
+      this.#onExit(child, code, signal);
+    };
+    child.once("exit", onExit);
+    child.once("error", (e) => {
+      this.#write("spawn error", `runner could not start: ${e.message}`);
+      if (child.pid === undefined) onExit(null, null);
+    });
+    this.#state.starts++;
+    this.#state.child_pid = child.pid ?? null;
+    this.#saveState();
+    if (child.pid === undefined) return;
+    this.#write("process start", `pid ${child.pid}`, `process started (pid ${child.pid})`);
+    this.#keepAwake(child.pid);
+    this.#watchdog = setInterval(() => this.#checkHeartbeat(child), this.#o.checkMs);
+  }
+
+  #forward(stream: NodeJS.WritableStream, chunk: Buffer): void {
+    try {
+      stream.write(chunk);
+    } catch {
+      // A closed terminal must not stop the crew.
+    }
+  }
+
+  #keepAwake(pid: number): void {
+    if (!this.#caffeinate) return;
+    if (!existsSync(this.#caffeinate)) {
+      this.#write("keep awake", `skipped: ${this.#caffeinate} not found`);
+      return;
+    }
+    try {
+      const c = spawn(this.#caffeinate, ["-dimsu", "-w", String(pid)], { env: safeEnv({}), detached: true, stdio: "ignore" });
+      c.on("error", () => {});
+      c.unref();
+    } catch {
+      // Keeping awake is best effort.
+    }
+  }
+
+  #checkHeartbeat(child: ChildProcess): void {
+    if (this.#stopping || child !== this.#child || this.#watchdogFired || child.pid === undefined) return;
+    const beat = Math.max(this.#childStartedAt, this.#lastBeat(child.pid) ?? 0);
+    const age = this.#now().getTime() - beat;
+    if (age <= this.#o.watchdogMs) return;
+    this.#watchdogFired = true;
+    this.#write("watchdog kill", `no heartbeat for ${Math.round(age / 1000)}s; SIGKILL pid ${child.pid}`, `watchdog killed the process (no heartbeat for ${Math.round(age / 1000)}s)`);
+    killGroup(child.pid, "SIGKILL");
+  }
+
+  #clearWatchdog(): void {
+    if (this.#watchdog) clearInterval(this.#watchdog);
+    this.#watchdog = null;
+  }
+
+  #onExit(child: ChildProcess, code: number | null, signal: string | null): void {
+    if (child !== this.#child) return;
+    this.#clearWatchdog();
+    this.#child = null;
+    const at = this.#now();
+    this.#state.child_pid = null;
+    this.#state.last_exit = { code, signal, at: at.toISOString() };
+    const how = describeExit(code, signal);
+    if (this.#stopping) {
+      this.#write("process stop", how, `process stopped (${how})`);
+      this.#finishStop();
+      return;
+    }
+    const cause = this.#watchdogFired ? "watchdog" : "crash";
+    this.#write("crash", `${cause}: ${how}`, `process stopped (${how})`);
+    this.#crashLoopGuard(at);
+    const lived = at.getTime() - this.#childStartedAt;
+    this.#rapidCrashes = lived < this.#o.rapidMs ? this.#rapidCrashes + 1 : 1;
+    const delay = backoffDelay(this.#rapidCrashes, this.#o.restartDelayMs, this.#o.maxBackoffMs);
+    this.#saveState();
+    this.#restartTimer = setTimeout(() => this.#spawnChild(), delay);
+  }
+
+  #crashLoopGuard(at: Date): void {
+    let inFlight: string[];
+    try {
+      inFlight = inFlightFindings(this.stateDir);
+    } catch {
+      inFlight = [];
+    }
+    const next: Record<string, number> = {};
+    for (const id of inFlight) next[id] = (this.#state.crash_streak[id] ?? 0) + 1;
+    for (const [id, count] of Object.entries(next)) {
+      if (count <= this.#o.crashLoopLimit) continue;
+      const error = `crash loop: ${count} restarts`;
+      try {
+        if (markNeedsHuman(this.stateDir, id, error, at)) this.#write("crash loop", `needs_human: ${error}`, `${id} went to needs_human (${error})`, id);
+      } catch (err) {
+        this.#write("crash loop", `could not mark ${id}: ${(err as Error).message}`, undefined, id);
+      }
+      delete next[id];
+    }
+    this.#state.crash_streak = next;
+  }
+}

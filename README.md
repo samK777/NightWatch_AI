@@ -19,6 +19,23 @@ Hunter does not exist yet, so findings come from this file. A failing PR or repo
 loop goes on. After a crash, run the same command again: every finding resumes from its saved state.
 Other flags (sandbox image, test command, entry points, fixer, folders) are listed in `scripts/night-shift.ts`.
 
+## Unattended runs: supervisor and watchdog
+
+```sh
+npm run supervise -- -- --loop --from-sonar <project-key>
+```
+
+The supervisor (`src/supervisor.ts`) starts the runner and restarts it within 5 s after any exit. Rapid
+crash loops back off, up to 30 s. If the heartbeat goes 10 minutes without an update, it kills and
+restarts the runner. A finding in flight at more than 3 crashes in a row goes to `needs_human`. On a
+Mac it keeps the machine awake with `caffeinate`. SIGTERM or Ctrl-C stops everything cleanly. SIGHUP
+is ignored. Restarts are logged to `runs/`, counted in `<stateDir>/supervisor.json` and shown in the
+Morning Report as process restarts survived.
+To start at boot, run `scripts/install-launchd.sh -- -- --loop --from-sonar <project-key>`. Use
+`--print` for a dry run. Remove it with `scripts/uninstall-launchd.sh`. To keep the Mac awake all night,
+the human can run `sudo pmset -a disablesleep 1` (undo: `sudo pmset -a disablesleep 0`). Details are in
+[docs/supervisor.md](docs/supervisor.md).
+
 ## Validation & Remediation (owner: Ujjwal)
 
 For each finding, one Omega workflow (`src/remediation.ts`, built like cookbook recipe 39, crash-safe)

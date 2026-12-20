@@ -22,7 +22,7 @@ Z: `needs_human`). `npm run night-shift` rewrites the report after every finding
 It writes `reports/<run_id>.md` and `reports/<run_id>.json` (`--out` defaults to `NIGHTWATCH_REPORTS_DIR`).
 Run it from the project root: `--state`, `--runs` and `--out` must be folders inside it, anything else is refused.
 Sections: Summary, PRs ready for review, Rejected fixes, Needs a human, Skipped, Unfinished, SonarQube
-re-analysis and Run health (resumes, restarts, and actions, tokens, cost and time per agent).
+re-analysis and Run health (resumes, restarts, process restarts survived under the supervisor, and actions, tokens, cost and time per agent).
 
 Any finding not in a terminal status (`pr_opened`, `needs_human`, `skipped`) is listed as **unfinished**, never as
 fixed. Secrets are redacted in both files.
