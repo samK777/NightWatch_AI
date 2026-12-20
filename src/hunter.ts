@@ -200,6 +200,18 @@ export async function hunt(opts: HunterOptions): Promise<HuntResult> {
   };
 }
 
+/** Refuses to dispatch an incomplete or wholly rejected live queue to Omega. */
+export function assertUsableHunt(result: HuntResult): void {
+  if (!result.complete) {
+    throw new Error(`SonarCloud fetch incomplete; refusing to use a partial queue: ${result.errors.join("; ")}`);
+  }
+  const total = result.fetched.vulnerabilities + result.fetched.hotspots;
+  if (total > 0 && result.queue.length === 0 && result.rejected.length > 0) {
+    const reasons = result.rejected.map((r) => `#${r.index}${r.key ? ` (${r.key})` : ""}: ${r.reason}`).join("; ");
+    throw new Error(`all ${total} fetched SonarCloud record(s) were rejected; Omega will not start: ${reasons}`);
+  }
+}
+
 /** Saves the queue as <stateDir>/sonar-queue.json (temp file, fsync, rename) and returns the path. */
 export function writeQueue(stateDir: string, result: HuntResult): string {
   const path = resolveInside(resolveAllowedDir(stateDir), QUEUE_FILE);
