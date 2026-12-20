@@ -7,6 +7,7 @@
 // Usage: node supervisor-child.mjs --dir D --mode M [--after MS] [--state S --finding F]
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
 import { assertSafeId, resolveAllowedDir, resolveInside } from "../../src/paths.ts";
 
@@ -20,6 +21,7 @@ const { values } = parseArgs({
     "run-id": { type: "string" },
     runs: { type: "string" },
     loop: { type: "boolean" },
+    "max-hours": { type: "string" },
   },
 });
 // Every path from the command line or the environment must stay under the working directory or the temp
@@ -30,7 +32,7 @@ const runId = assertSafeId("run id", process.env.NW_RUN_ID);
 const heartbeatEnv = process.env.NW_HEARTBEAT_FILE ?? "";
 const heartbeat = resolveInside(resolveAllowedDir(dirname(heartbeatEnv)), assertSafeId("heartbeat file", basename(heartbeatEnv)));
 const heartbeatTmp = resolveInside(dirname(heartbeat), `${basename(heartbeat)}.tmp`);
-appendFileSync(startsFile, `${JSON.stringify({ pid: process.pid, run_id: runId, heartbeat, path: process.env.PATH, args: process.argv.slice(2) })}\n`);
+appendFileSync(startsFile, `${JSON.stringify({ pid: process.pid, run_id: runId, deadline: process.env.NW_DEADLINE_MS, heartbeat, path: process.env.PATH, args: process.argv.slice(2) })}\n`);
 
 const beat = () => {
   writeFileSync(heartbeatTmp, JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, run_id: runId }));
@@ -67,6 +69,10 @@ switch (values.mode) {
       appendFileSync(startsFile, `${JSON.stringify({ term: process.pid })}\n`);
       process.exit(0);
     });
+    if (values.mode === "descendant") {
+      const worker = spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], { stdio: "ignore" });
+      writeFileSync(resolveInside(dir, "worker.pid"), String(worker.pid));
+    }
     setInterval(beat, 100);
     beat();
 }

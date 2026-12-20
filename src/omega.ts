@@ -140,6 +140,8 @@ export interface OmegaOptions {
   report?: OmegaReportOptions;
   /** Environment used for redaction in the run log; default process.env. */
   env?: NodeJS.ProcessEnv;
+  /** Let the current stage settle, but do not dispatch further stages, findings or retries. */
+  shouldStop?: () => boolean;
   deps?: Partial<OmegaDeps>;
 }
 
@@ -332,9 +334,14 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
     }
   };
 
+  const deferred = new Set<OmegaFindingOutcome>();
   // --- one pass over one finding; never throws ---
   const processOne = async (finding: FindingRecord): Promise<void> => {
     const out = byKey.get(finding.key) as OmegaFindingOutcome;
+    if (opts.shouldStop?.()) {
+      if (!out.routes.length) deferred.add(out);
+      return;
+    }
     try {
       const state = readFindingState(opts.stateDir, finding.key);
       const route = chooseRoute(state, readSavedCheckpoint(opts.stateDir, finding.key) !== null);
@@ -358,6 +365,10 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
       out.error = rem.error;
 
       if (rem.status === "auditing") {
+        if (opts.shouldStop?.()) {
+          deferred.add(out);
+          return;
+        }
         // The Auditor must see the run id the state was saved under, or its saved decision would not match.
         const runId = savedState(finding.key)?.run_id ?? newRunId;
         note(finding.key, "to auditor", `branch ${rem.branch ?? "none"} commit ${rem.commit ?? "none"}`);
@@ -366,7 +377,7 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
         out.status = audit.state.status;
         out.error = audit.decision.verdict === "pass" ? null : audit.result.reason;
 
-        if (prOpts && audit.decision.verdict === "pass" && audit.state.status === "auditing") {
+        if (prOpts && audit.decision.verdict === "pass" && audit.state.status === "auditing" && !opts.shouldStop?.()) {
           note(finding.key, "to pr", `branch ${audit.decision.branch ?? "none"} commit ${audit.decision.commit ?? "none"}`);
           try {
             const pr = await deps.pr({ run_id: runId, finding, handoff: rem, decision: audit.decision }, prOpts);
@@ -396,15 +407,18 @@ export async function runOmega(rawFindings: unknown, opts: OmegaOptions): Promis
   let pending = queue;
   for (let round = 1; round <= MAX_ATTEMPTS && pending.length > 0; round++) {
     await pool(pending, concurrency, processOne);
+    if (opts.shouldStop?.()) break;
     pending = pending.filter((f) => {
       const s = savedState(f.key);
       return s !== null && isRetryable(s);
     });
   }
 
+  // Only completed passes belong in the summary; queued work and interrupted handoffs resume later.
+  const outcomes = ordered.filter((o) => !deferred.has(o));
   const counts = emptyCounts();
-  for (const o of ordered) counts[o.disposition]++;
+  for (const o of outcomes) counts[o.disposition]++;
   note("-", "done", OMEGA_DISPOSITIONS.map((d) => `${d} ${counts[d]}`).join(", "));
   writeMorningReport();
-  return { run_id: newRunId, outcomes: ordered, counts, report, report_error: reportError };
+  return { run_id: newRunId, outcomes, counts, report, report_error: reportError };
 }

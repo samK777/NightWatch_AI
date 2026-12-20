@@ -122,10 +122,12 @@ export interface LoopOptions {
   pollIntervalMs: number;
   /** Stop after this many hours; unset runs until a signal. */
   maxHours?: number;
+  /** Supervisor cutoff, fixed across restarts. */
+  deadlineMs?: number;
   /** Fresh findings for this poll (already converted and sorted). May throw; the loop logs it and goes on. */
   poll: () => Promise<FindingRecord[]>;
   /** Works the eligible findings (runOmega); may throw, the loop logs it and goes on. */
-  work: (findings: FindingRecord[]) => Promise<OmegaSummary>;
+  work: (findings: FindingRecord[], shouldStop: () => boolean) => Promise<OmegaSummary>;
   /** Final Morning Report when the loop stops. */
   finalReport?: () => void;
   signal?: AbortSignal;
@@ -169,21 +171,20 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     }
     say(`${action}: ${result}`);
   };
-  const deadline = o.maxHours === undefined ? Number.POSITIVE_INFINITY : now().getTime() + o.maxHours * 3_600_000;
+  const deadline = o.deadlineMs ?? (o.maxHours === undefined ? Number.POSITIVE_INFINITY : now().getTime() + o.maxHours * 3_600_000);
+  const shouldStop = () => o.signal?.aborted || now().getTime() >= deadline;
   const out: LoopResult = { polls: 0, errors: 0, stopped_by: "signal" };
   note("loop start", `poll every ${o.pollIntervalMs} ms${o.maxHours === undefined ? "" : `, stop after ${o.maxHours} h`}`);
 
-  while (!o.signal?.aborted) {
-    if (now().getTime() >= deadline) {
-      out.stopped_by = "max-hours";
-      break;
-    }
+  while (!shouldStop()) {
     out.polls++;
     try {
       const fresh = await o.poll();
+      if (shouldStop()) break;
       const eligible = fresh.filter((f) => isEligible(o.stateDir, f.key));
       note("poll", `${fresh.length} finding(s) from the source, ${eligible.length} eligible, ${fresh.length - eligible.length} terminal skipped`);
-      const sum = await o.work(eligible);
+      if (shouldStop()) break;
+      const sum = await o.work(eligible, shouldStop);
       note("poll done", Object.entries(sum.counts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing to do");
     } catch (err) {
       out.errors++;
@@ -194,6 +195,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     await sleepUnlessAborted(wait, o.signal);
   }
 
+  if (now().getTime() >= deadline) out.stopped_by = "max-hours";
   if (o.finalReport) {
     try {
       o.finalReport();

@@ -99,7 +99,7 @@ test("a poll that throws and a finding that throws are logged; the loop keeps go
   const root = tmp();
   // BAD's fixer throws on every try; H goes to a human (terminal); A is fixed and gets a (local) PR (terminal).
   const opts = omegaOpts(root, { fix: (k) => (k === "BAD" ? "throw" : "ok"), validate: (k) => (k === "H" ? "needs_human" : "confirmed") });
-  const stop = stopAfter(3);
+  const stop = stopAfter(4);
   let pollNo = 0;
   const seen: string[][] = [];
   const r = await runLoop({
@@ -119,7 +119,7 @@ test("a poll that throws and a finding that throws are logged; the loop keeps go
     signal: stop.signal,
     env: { SONAR_TOKEN: SECRET },
   });
-  assert.equal(r.polls, 3);
+  assert.equal(r.polls, 4, "abort during poll 4 prevents a third work step");
   assert.equal(r.errors, 1, "the failed poll is counted, not fatal");
   assert.equal(seen.length, 2, "polls 1 and 3 reached the work step; poll 2 threw");
   assert.deepEqual(seen[0], ["H", "BAD", "A"]);
@@ -133,9 +133,21 @@ test("a poll that throws and a finding that throws are logged; the loop keeps go
   assert.ok(!readFileSync(join(root, "runs", "night-shift.log"), "utf8").includes(SECRET));
 });
 
+test("shutdown during remediation starts neither audit nor the next queued finding", async () => {
+  let stopping = false;
+  const opts = omegaOpts(tmp(), { fix: () => { stopping = true; return "ok"; } });
+  const sum = await runOmega([finding("A"), finding("B")], { ...opts, shouldStop: () => stopping });
+  assert.deepEqual(sum.outcomes, [], "deferred work is not a failure");
+  assert.equal(JSON.parse(readFileSync(join(opts.stateDir, "A.state.json"), "utf8")).status, "auditing");
+  assert.equal(existsSync(join(opts.stateDir, "A.audit.json")), false);
+  assert.equal(existsSync(join(opts.stateDir, "B.state.json")), false);
+  assert.equal(isEligible(opts.stateDir, "A"), true);
+});
+
 test("--max-hours stops the loop at the deadline, not earlier, and the queue being empty does not matter", async () => {
   const root = tmp();
   let t = Date.parse("2026-12-20T00:00:00Z");
+  let worked = 0;
   const r = await runLoop({
     runId: "loop-1",
     stateDir: join(root, "state"),
@@ -147,8 +159,9 @@ test("--max-hours stops the loop at the deadline, not earlier, and the queue bei
       t += 15 * 60_000; // every poll takes 15 minutes of fake time
       return [];
     },
-    work: async () => emptySummary(),
+    work: async () => { worked++; return emptySummary(); },
   });
+  assert.equal(worked, 3, "poll 4 returned at the cutoff");
   assert.equal(r.stopped_by, "max-hours");
   assert.equal(r.polls, 4);
 });

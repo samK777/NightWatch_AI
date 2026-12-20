@@ -37,7 +37,7 @@ async function waitFor<T>(what: string, fn: () => T | undefined | false, timeout
 const lines = (file: string): string[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
 const starts = (dir: string) =>
   lines(join(dir, "starts.jsonl"))
-    .map((l) => JSON.parse(l) as { pid?: number; run_id?: string; heartbeat?: string; path?: string; term?: number })
+    .map((l) => JSON.parse(l) as { pid?: number; run_id?: string; deadline?: string; heartbeat?: string; path?: string; term?: number })
     .filter((s) => s.pid !== undefined);
 const logEntries = (runs: string, runId: string) => lines(join(runs, `${runId}.jsonl`)).map((l) => JSON.parse(l) as Record<string, unknown>);
 
@@ -90,6 +90,50 @@ test("state, runs and heartbeat resolve like the runner: its flag, then NIGHTWAT
   assert.equal(fromFlags.stateDir, t.state);
   assert.equal(fromFlags.runsDir, t.runs);
   assert.equal(fromFlags.heartbeatFile, t.heartbeat);
+});
+
+test("conflicting heartbeat flags are rejected before launch", () => {
+  const t = tmp();
+  assert.throws(() => supervisor(t, "beat", {}, ["--heartbeat", join(t.dir, "other.json")]), /--heartbeat differs/);
+});
+
+test("bounded loop shares one cutoff across supervisor restarts and finishes without a crash", { timeout: 4000 }, async () => {
+  const t = tmp();
+  const args = ["--loop", "--max-hours=0.0004"];
+  const first = supervisor(t, "beat", {}, args);
+  void first.start();
+  try {
+    await waitFor("runner", () => starts(t.dir)[0]);
+    assert.equal(starts(t.dir)[0].deadline, String(first.state.deadline_ms));
+  } finally {
+    await first.stop();
+  }
+  const again = supervisor(t, "beat", {}, ["--loop", "--max-hours", "8"]);
+  assert.equal(again.state.deadline_ms, first.state.deadline_ms);
+  await again.start();
+  assert.equal(again.state.starts, 2);
+  assert.equal(again.childPid, null);
+  const expired = supervisor(t, "beat", {}, args);
+  await expired.start();
+  assert.equal(expired.state.starts, 2);
+  assert.ok(!logEntries(t.runs, expired.runId).some((e) => e.action === "crash"));
+});
+
+test("stop cleans up a descendant even when its group leader exits cleanly", async () => {
+  const t = tmp();
+  const sup = supervisor(t, "descendant");
+  const file = join(t.dir, "worker.pid");
+  void sup.start();
+  try {
+    await waitFor("descendant", () => existsSync(file));
+  } finally {
+    await sup.stop();
+  }
+  const pid = Number(readFileSync(file, "utf8"));
+  await waitFor("descendant to exit", () => {
+    try { process.kill(pid, 0); return false; }
+    catch (err) { return (err as NodeJS.ErrnoException).code === "ESRCH"; }
+  }, 1500);
 });
 
 test("a crashed runner is restarted within 5 s, with run id, heartbeat file and a fixed PATH", async () => {

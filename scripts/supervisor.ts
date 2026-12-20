@@ -79,13 +79,17 @@ function main(): void {
   process.stdout.on("error", () => {});
   process.stderr.on("error", () => {});
   const stop = (signal: string) => {
-    void sup.stop(`received ${signal}`).then(() => process.exit(0));
+    // Let any in-progress orphan cleanup drain before Node exits successfully.
+    void sup.stop(`received ${signal}`);
   };
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));
 
   console.log(`# supervisor ${process.pid}: run ${sup.runId}, state ${sup.statePath}`);
-  void sup.start();
+  void sup.start().catch((err: unknown) => {
+    console.error(`supervisor: ${(err as Error).message}`);
+    process.exitCode = 1;
+  });
 }
 
 try {

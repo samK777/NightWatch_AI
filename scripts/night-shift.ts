@@ -241,12 +241,13 @@ async function main(): Promise<number> {
         stateDir: opts.stateDir,
         runsDir,
         pollIntervalMs,
+        deadlineMs: positiveNumber("NW_DEADLINE_MS", process.env.NW_DEADLINE_MS, undefined, true),
         ...(maxHours === undefined ? {} : { maxHours }),
         poll,
-        work: async (eligible) => {
+        work: async (eligible, shouldStop) => {
           const findings = capFindings(eligible, maxFindings);
           if (findings.length < eligible.length) say(`# --max-findings ${maxFindings}: working on ${findings.length} of ${eligible.length} eligible finding(s) this poll`);
-          const sum = await runOmega(findings, opts);
+          const sum = await runOmega(findings, { ...opts, shouldStop });
           for (const o of sum.outcomes) say(`${o.finding_id}: ${o.disposition}${o.status ? ` (${o.status})` : ""}${o.error ? ` - ${o.error}` : ""}`);
           if (sum.report) say(sum.report.headline);
           return sum;
@@ -261,9 +262,13 @@ async function main(): Promise<number> {
     }
 
     const all = await poll();
+    if (stop.signal.aborted) {
+      finalReport();
+      return 0;
+    }
     const records = capFindings(all, maxFindings);
     if (records.length < all.length) say(`# --max-findings ${maxFindings}: working on the first ${records.length} of ${all.length} queued record(s)`);
-    const report = await runNightShiftRecords(records, source, opts);
+    const report = await runNightShiftRecords(records, source, { ...opts, shouldStop: () => stop.signal.aborted });
     printReport(report, runsDir);
     if (report.omega.report) {
       say(report.omega.report.headline);

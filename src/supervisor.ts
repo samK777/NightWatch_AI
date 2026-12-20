@@ -70,6 +70,8 @@ export interface SupervisorOptions {
 
 export interface SupervisorState {
   run_id: string;
+  /** Absolute wall-clock cutoff shared by all runner and supervisor restarts. */
+  deadline_ms: number | null;
   /** Runner starts after the first one, over every supervisor process of this run. */
   restarts: number;
   starts: number;
@@ -119,16 +121,13 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** Signals the process group of pid (the runner is its leader); falls back to the pid alone. */
+/** Detached runner's group only. Its leader may have exited; never fall back to a recycled PID. */
 function killGroup(pid: number, signal: NodeJS.Signals): void {
+  if (pid <= 1 || pid === process.pid) return;
   try {
     process.kill(-pid, signal);
   } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {
-      // Already gone.
-    }
+    // Group already gone.
   }
 }
 
@@ -190,6 +189,7 @@ export class Supervisor {
   #watchdog: NodeJS.Timeout | null = null;
   #restartTimer: NodeJS.Timeout | null = null;
   #killTimer: NodeJS.Timeout | null = null;
+  #deadlineTimer: NodeJS.Timeout | null = null;
   #watchdogFired = false;
   #rapidCrashes = 0;
   #stopping = false;
@@ -207,7 +207,11 @@ export class Supervisor {
     this.stateDir = resolveAllowedDir(options.stateDir ?? optionValue(this.childArgs, "state") ?? fromEnv("NIGHTWATCH_STATE_DIR") ?? DEFAULT_STATE_DIR);
     this.runsDir = resolveAllowedDir(options.runsDir ?? optionValue(this.childArgs, "runs") ?? fromEnv("NIGHTWATCH_RUNS_DIR") ?? DEFAULT_RUNS_DIR);
     // The runner prefers its own --heartbeat over NW_HEARTBEAT_FILE, so the watchdog must watch that file too.
-    this.heartbeatFile = allowedFile(options.heartbeatFile ?? optionValue(this.childArgs, "heartbeat") ?? DEFAULT_HEARTBEAT_FILE);
+    const childHeartbeat = optionValue(this.childArgs, "heartbeat");
+    this.heartbeatFile = allowedFile(options.heartbeatFile ?? childHeartbeat ?? DEFAULT_HEARTBEAT_FILE);
+    if (childHeartbeat !== undefined && allowedFile(childHeartbeat) !== this.heartbeatFile) {
+      throw new RangeError("--heartbeat differs from the runner's --heartbeat");
+    }
     this.statePath = resolveInside(this.stateDir, SUPERVISOR_STATE_FILE);
     const told = fromEnv("NIGHTWATCH_TIRION_BIN") ?? optionValue(this.childArgs, "tirion-bin") ?? optionValue(this.childArgs, "fixer");
     this.tirionBin = told === undefined ? findExecutable("tirion", this.#env) : null;
@@ -237,7 +241,15 @@ export class Supervisor {
     this.#state =
       saved && saved.run_id === this.runId
         ? saved
-        : { run_id: this.runId, restarts: 0, starts: 0, crash_streak: {}, child_pid: null, last_exit: null, updated_at: this.#now().toISOString() };
+        : { run_id: this.runId, deadline_ms: null, restarts: 0, starts: 0, crash_streak: {}, child_pid: null, last_exit: null, updated_at: this.#now().toISOString() };
+    const separator = this.childArgs.indexOf("--");
+    const args = separator < 0 ? this.childArgs : this.childArgs.slice(0, separator);
+    const hours = optionValue(args, "max-hours");
+    if (args.includes("--loop") && (hours !== undefined || args.includes("--max-hours"))) {
+      const cutoff = this.#now().getTime() + Math.ceil(Number(hours) * 3_600_000);
+      if (!(Number(hours) > 0) || !Number.isSafeInteger(cutoff)) throw new RangeError("--max-hours must be a positive number within range");
+      this.#state.deadline_ms ??= cutoff;
+    }
     this.#log = new RunLog({ dir: this.runsDir, runId: this.runId, now: this.#now, env: this.#env });
     this.#stopped = new Promise((resolve) => {
       this.#resolveStopped = resolve;
@@ -258,14 +270,32 @@ export class Supervisor {
   async start(): Promise<void> {
     await this.#reapOrphan();
     this.#write("start", `supervisor started (pid ${process.pid}, restarts so far ${this.#state.restarts})`);
+    if (this.#stopping) return this.#stopped;
+    if (this.#state.deadline_ms !== null) {
+      // Do not launch a bounded run without durable evidence of its original cutoff.
+      writeJsonAtomic(this.statePath, this.#state);
+      this.#armDeadline();
+    }
     this.#spawnChild();
     return this.#stopped;
+  }
+
+  #armDeadline(): void {
+    if (this.#stopping || this.#state.deadline_ms === null) return;
+    const left = this.#state.deadline_ms - this.#now().getTime();
+    if (left <= 0) {
+      void this.stop("max-hours deadline reached");
+      return;
+    }
+    // Node timers overflow above 2^31-1 ms. Recheck wall time periodically after sleep.
+    this.#deadlineTimer = setTimeout(() => this.#armDeadline(), Math.min(left, 5_000));
   }
 
   /** Hard stop: SIGTERM to the runner, SIGKILL to its group after stopTimeoutMs, no restart. */
   async stop(reason = "stop requested"): Promise<void> {
     if (this.#stopping) return this.#stopped;
     this.#stopping = true;
+    if (this.#deadlineTimer) clearTimeout(this.#deadlineTimer);
     if (this.#restartTimer) clearTimeout(this.#restartTimer);
     this.#restartTimer = null;
     this.#write("stop", `stopping: ${reason}`);
@@ -297,11 +327,13 @@ export class Supervisor {
   #readState(): SupervisorState | null {
     const v = readJsonFile(this.statePath) as Partial<SupervisorState> | null;
     if (!v || typeof v !== "object" || !isSafeId(v.run_id)) return null;
+    if (v.deadline_ms != null && !Number.isSafeInteger(v.deadline_ms)) throw new RangeError("invalid saved supervisor deadline_ms");
     const n = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : 0);
     const streak: Record<string, number> = {};
     for (const [k, c] of Object.entries(v.crash_streak ?? {})) if (isSafeId(k)) streak[k] = n(c);
     return {
       run_id: v.run_id,
+      deadline_ms: v.deadline_ms ?? null,
       restarts: n(v.restarts),
       starts: n(v.starts),
       crash_streak: streak,
@@ -348,24 +380,25 @@ export class Supervisor {
    */
   async #reapOrphan(): Promise<void> {
     const pid = this.#state.child_pid;
-    if (pid === null || !isAlive(pid)) return;
-    const beat = this.#lastBeat(pid);
-    const hb = readJsonFile(this.heartbeatFile) as { pid?: unknown } | null;
-    if (hb?.pid !== pid || beat === null || this.#now().getTime() - beat > this.#o.watchdogMs) return;
+    if (pid === null || pid === process.pid || pid > 0x7fffffff || !isAlive(-pid)) return;
+    const hb = readJsonFile(this.heartbeatFile) as { pid?: unknown; run_id?: unknown; ts?: unknown } | null;
+    if (hb?.pid !== pid || hb.run_id !== this.runId || typeof hb.ts !== "string") return;
+    const age = this.#now().getTime() - Date.parse(hb.ts);
+    if (!Number.isFinite(age) || age < 0 || age > this.#o.watchdogMs) return;
     this.#write("orphan stop", `stopping runner pid ${pid} left by an earlier supervisor`);
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      return;
-    }
+    killGroup(pid, "SIGTERM");
     const deadline = Date.now() + this.#o.stopTimeoutMs;
-    while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-    if (isAlive(pid)) killGroup(pid, "SIGKILL");
+    while (isAlive(-pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    if (isAlive(-pid)) killGroup(pid, "SIGKILL");
   }
 
   #spawnChild(): void {
     if (this.#stopping) return;
     this.#restartTimer = null;
+    if (this.#state.deadline_ms !== null && this.#now().getTime() >= this.#state.deadline_ms) {
+      void this.stop("max-hours deadline reached");
+      return;
+    }
     if (this.#state.starts > 0) {
       this.#state.restarts++;
       this.#write("restart", `restart ${this.#state.restarts}`, `restarted (restart ${this.#state.restarts})`);
@@ -374,6 +407,7 @@ export class Supervisor {
     const env = safeEnv({
       ...this.#env,
       NW_RUN_ID: this.runId,
+      NW_DEADLINE_MS: this.#state.deadline_ms?.toString(),
       NW_HEARTBEAT_FILE: this.heartbeatFile,
       ...(this.tirionBin ? { NIGHTWATCH_TIRION_BIN: this.tirionBin } : {}),
     });
@@ -446,11 +480,17 @@ export class Supervisor {
   #onExit(child: ChildProcess, code: number | null, signal: string | null): void {
     if (child !== this.#child) return;
     this.#clearWatchdog();
+    // The leader can exit before grandchildren (including ones holding our pipes open).
+    if (child.pid !== undefined) killGroup(child.pid, "SIGKILL");
     this.#child = null;
     const at = this.#now();
     this.#state.child_pid = null;
     this.#state.last_exit = { code, signal, at: at.toISOString() };
     const how = describeExit(code, signal);
+    if (!this.#stopping && this.#state.deadline_ms !== null && at.getTime() >= this.#state.deadline_ms) {
+      void this.stop("max-hours deadline reached");
+      return;
+    }
     if (this.#stopping) {
       this.#write("process stop", how, `process stopped (${how})`);
       this.#finishStop();
