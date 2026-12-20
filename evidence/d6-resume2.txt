@@ -1,0 +1,23 @@
+NightWatch recovery test resume2 cached Project A queue 2026-12-20T06:22:06.686Z no audit or PR credentials
+Real Tirion and Docker requested, bounded at one finding: AaKKr9h5u0pM1qG6bfMy
+2026-12-20T08:38:09.859820+00:00 SIGKILL runner 63485 during fixing
+new heartbeat after 2.639 seconds; restarts 1
+2026-12-20T08:38:12.898153+00:00 SIGKILL runner 63527 during fixing
+new heartbeat after 3.436 seconds; restarts 2
+supervisor exit 0
+2026-12-20T08:38:09.615Z start validate status validating
+2026-12-20T08:38:09.669Z start fix status fixing
+2026-12-20T08:38:09.875Z crash crash: signal SIGKILL
+2026-12-20T08:38:10.894Z restart restart 1
+2026-12-20T08:38:12.487Z resume picked up again from step 2 of 4 (restart 1, checkpoint after_superstep at superstep 1)
+2026-12-20T08:38:12.520Z start fix status fixing
+2026-12-20T08:38:12.913Z crash crash: signal SIGKILL
+2026-12-20T08:38:14.934Z restart restart 2
+2026-12-20T08:38:16.368Z resume picked up again from step 2 of 4 (restart 2, checkpoint after_superstep at superstep 1)
+2026-12-20T08:38:16.400Z start fix status fixing
+2026-12-20T08:38:51.771Z handoff test ok -> auditing: PASS | BASE 15 passed, BRANCH 15 passed
+2026-12-20T08:38:51.975Z pass done needs_human (status needs_human): audit could not run, branch fix/AaKKr9h5u0pM1qG6bfMy kept for a human: Sonar
+2026-12-20T08:38:52.125Z stopped supervisor stopped (restarts 2)
+Closed 0 of 1 findings. 1 need you.
+- Process restarts survived (supervisor): 2
+Verified resume2
