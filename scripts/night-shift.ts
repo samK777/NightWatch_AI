@@ -35,6 +35,7 @@ import {
   printableSettings,
   resolveNightShiftConfig,
   runNightShiftRecords,
+  sanitizeLogText,
   withDeliverables,
   writeSummary,
 } from "../src/nightshift.ts";
@@ -51,9 +52,9 @@ const SHUTDOWN_GRACE_MS = 20_000;
 
 class UsageError extends Error {}
 
-/** Every line this script prints goes through here: one line, secrets known to the environment removed. */
-const say = (line: string): void => console.log(redact(oneLine(line), process.env));
-const warn = (line: string): void => console.error(redact(oneLine(line), process.env));
+/** Every line this script prints goes through here: control characters neutralised, secrets known to the environment removed. */
+const say = (line: string): void => console.log(sanitizeLogText(redact(oneLine(line), process.env)));
+const warn = (line: string): void => console.error(sanitizeLogText(redact(oneLine(line), process.env)));
 
 function positiveNumber(name: string, raw: string | undefined, fallback: number | undefined, integer: boolean): number | undefined {
   if (raw === undefined || raw.trim() === "") return fallback;
