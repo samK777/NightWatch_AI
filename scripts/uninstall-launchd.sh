@@ -7,7 +7,7 @@ LABEL="com.nightwatch.crew"
 uid="$(/usr/bin/id -u)"
 target="$HOME/Library/LaunchAgents/$LABEL.plist"
 /bin/launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
-if [ -f "$target" ]; then
+if [[ -f "$target" ]]; then
   /bin/rm -f "$target"
   echo "removed $target"
 else

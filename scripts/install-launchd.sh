@@ -23,26 +23,26 @@ repo="$(cd "$script_dir/.." && pwd -P)"
 node=""
 print=0
 args=()
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --print) print=1 ;;
-    --repo) [ $# -ge 2 ] || usage; repo="$2"; shift ;;
-    --node) [ $# -ge 2 ] || usage; node="$2"; shift ;;
+    --repo) [[ $# -ge 2 ]] || usage; repo="$2"; shift ;;
+    --node) [[ $# -ge 2 ]] || usage; node="$2"; shift ;;
     --) shift; args=("$@"); break ;;
     *) usage ;;
   esac
   shift
 done
 
-if [ -z "$node" ]; then
+if [[ -z "$node" ]]; then
   for candidate in /opt/homebrew/bin/node /usr/local/bin/node; do
-    if [ -x "$candidate" ]; then node="$candidate"; break; fi
+    if [[ -x "$candidate" ]]; then node="$candidate"; break; fi
   done
 fi
 case "$repo" in /*) ;; *) echo "--repo must be an absolute path" >&2; exit 2 ;; esac
 case "$node" in /*) ;; *) echo "node not found: pass --node /absolute/path/to/node" >&2; exit 2 ;; esac
-[ -f "$repo/scripts/supervisor.ts" ] || { echo "$repo is not a NightWatch checkout" >&2; exit 2; }
-[ -x "$node" ] || { echo "$node is not executable" >&2; exit 2; }
+[[ -f "$repo/scripts/supervisor.ts" ]] || { echo "$repo is not a NightWatch checkout" >&2; exit 2; }
+[[ -x "$node" ]] || { echo "$node is not executable" >&2; exit 2; }
 
 xml_escape() {
   local s="$1"
@@ -54,15 +54,15 @@ xml_escape() {
 }
 
 template="$repo/deploy/$LABEL.plist"
-[ -f "$template" ] || { echo "missing $template" >&2; exit 2; }
+[[ -f "$template" ]] || { echo "missing $template" >&2; exit 2; }
 repo_x="$(xml_escape "$repo")"
 node_x="$(xml_escape "$node")"
 
 render() {
   local line arg
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = "@PROGRAM_ARGS@" ]; then
-      if [ ${#args[@]} -gt 0 ]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" = "@PROGRAM_ARGS@" ]]; then
+      if [[ ${#args[@]} -gt 0 ]]; then
         for arg in "${args[@]}"; do
           printf '    <string>%s</string>\n' "$(xml_escape "$arg")"
         done
@@ -75,12 +75,12 @@ render() {
   done < "$template"
 }
 
-if [ "$print" -eq 1 ]; then
+if [[ "$print" -eq 1 ]]; then
   render
   exit 0
 fi
 
-[ "$(/usr/bin/uname -s)" = "Darwin" ] || { echo "launchd is macOS only" >&2; exit 2; }
+[[ "$(/usr/bin/uname -s)" = "Darwin" ]] || { echo "launchd is macOS only" >&2; exit 2; }
 agents="$HOME/Library/LaunchAgents"
 target="$agents/$LABEL.plist"
 uid="$(/usr/bin/id -u)"

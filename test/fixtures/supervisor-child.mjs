@@ -6,8 +6,9 @@
 //   inflight  write <state>/<finding>.state.json with status "fixing", then exit 1 after --after ms
 // Usage: node supervisor-child.mjs --dir D --mode M [--after MS] [--state S --finding F]
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
+import { assertSafeId, resolveAllowedDir, resolveInside } from "../../src/paths.ts";
 
 const { values } = parseArgs({
   options: {
@@ -21,14 +22,19 @@ const { values } = parseArgs({
     loop: { type: "boolean" },
   },
 });
-const runId = process.env.NW_RUN_ID ?? "";
-const heartbeat = process.env.NW_HEARTBEAT_FILE ?? "";
-appendFileSync(join(values.dir, "starts.jsonl"), `${JSON.stringify({ pid: process.pid, run_id: runId, heartbeat, path: process.env.PATH, args: process.argv.slice(2) })}\n`);
+// Every path from the command line or the environment must stay under the working directory or the temp
+// folder, and every file name in it must be a safe id.
+const dir = resolveAllowedDir(values.dir);
+const startsFile = resolveInside(dir, "starts.jsonl");
+const runId = assertSafeId("run id", process.env.NW_RUN_ID);
+const heartbeatEnv = process.env.NW_HEARTBEAT_FILE ?? "";
+const heartbeat = resolveInside(resolveAllowedDir(dirname(heartbeatEnv)), assertSafeId("heartbeat file", basename(heartbeatEnv)));
+const heartbeatTmp = resolveInside(dirname(heartbeat), `${basename(heartbeat)}.tmp`);
+appendFileSync(startsFile, `${JSON.stringify({ pid: process.pid, run_id: runId, heartbeat, path: process.env.PATH, args: process.argv.slice(2) })}\n`);
 
 const beat = () => {
-  const tmp = `${heartbeat}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, run_id: runId }));
-  renameSync(tmp, heartbeat);
+  writeFileSync(heartbeatTmp, JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, run_id: runId }));
+  renameSync(heartbeatTmp, heartbeat);
 };
 const after = Number(values.after);
 
@@ -37,8 +43,10 @@ switch (values.mode) {
     setTimeout(() => process.exit(1), after);
     break;
   case "inflight": {
-    mkdirSync(values.state, { recursive: true });
-    const file = join(values.state, `${values.finding}.state.json`);
+    const stateDir = resolveAllowedDir(values.state);
+    const finding = assertSafeId("finding", values.finding);
+    mkdirSync(stateDir, { recursive: true });
+    const file = resolveInside(stateDir, `${finding}.state.json`);
     const now = new Date().toISOString();
     const prev = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
     if (prev?.status === "needs_human") {
@@ -47,7 +55,7 @@ switch (values.mode) {
       beat();
       break;
     }
-    writeFileSync(file, JSON.stringify({ run_id: runId, finding_id: values.finding, status: "fixing", branch: null, pr_url: null, attempts: 0, last_error: null, created_at: now, updated_at: now, restarts: 0 }));
+    writeFileSync(file, JSON.stringify({ run_id: runId, finding_id: finding, status: "fixing", branch: null, pr_url: null, attempts: 0, last_error: null, created_at: now, updated_at: now, restarts: 0 }));
     setTimeout(() => process.exit(1), after);
     break;
   }
@@ -56,7 +64,7 @@ switch (values.mode) {
     break;
   default:
     process.on("SIGTERM", () => {
-      appendFileSync(join(values.dir, "starts.jsonl"), `${JSON.stringify({ term: process.pid })}\n`);
+      appendFileSync(startsFile, `${JSON.stringify({ term: process.pid })}\n`);
       process.exit(0);
     });
     setInterval(beat, 100);

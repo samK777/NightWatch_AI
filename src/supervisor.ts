@@ -156,6 +156,7 @@ export function inFlightFindings(stateDir: string): string[] {
 
 /** Marks a finding needs_human with last_error, through the FindingState helpers (atomic write). */
 export function markNeedsHuman(stateDir: string, findingStem: string, lastError: string, now: Date): boolean {
+  assertSafeId("finding", findingStem);
   const state = readFindingState(stateDir, findingStem);
   if (!state) return false;
   writeJsonAtomic(statePath(stateDir, findingStem), { ...state, status: "needs_human", last_error: lastError, updated_at: now.toISOString() });
