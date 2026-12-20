@@ -215,8 +215,7 @@ export async function reanalyze(input: ReanalyzeInput, cfg: AuditConfig, deps: R
   const snapshot = { ...cfg, sonar: { ...cfg.sonar, verifyProjectKey } };
   if (!verifyProjectKey) return scan(input, snapshot, deps);
 
-  const host = new URL(cfg.sonar.hostUrl).href.replace(/\/+$/, "");
-  const key = JSON.stringify([host, verifyProjectKey]);
+  const key = JSON.stringify([new URL(cfg.sonar.hostUrl).origin, verifyProjectKey]);
   const previous = scratchTails.get(key) ?? Promise.resolve();
   const result = previous.then(() => scan(input, snapshot, deps));
   const tail = result.then(() => {}, () => {});

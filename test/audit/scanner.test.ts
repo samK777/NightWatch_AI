@@ -203,10 +203,10 @@ const scratch = { ...cfg, sonar: { ...cfg.sonar, verifyProjectKey: "verify" } };
 const task = { id: "T42", status: "SUCCESS", componentKey: "verify", analysisId: "A42" };
 const latestPath = "/api/project_analyses/search";
 
-function scratchHttp(): FakeHttp {
+function scratchHttp(commit: string): FakeHttp {
   return fakeSonar()
     .on("GET", "/api/ce/task", { json: { task } })
-    .on("GET", latestPath, { json: { analyses: [{ key: task.analysisId }] } });
+    .on("GET", latestPath, { json: { analyses: [{ key: task.analysisId, revision: commit }] } });
 }
 
 test("scratch must differ from the baseline, including programmatic config before any git or scan", async () => {
@@ -225,10 +225,10 @@ test("scratch refuses wrong or missing task, project, analysis or revision befor
   const input = { repoDir: repo, finding: FINDING, branch: "fix/F1", commit };
   for (const http of [
     ...[{ id: "other" }, { id: null }, { componentKey: PROJECT }, { analysisId: null }, { analysisId: " " }].map((fields) =>
-      scratchHttp().on("GET", "/api/ce/task", { json: { task: { ...task, ...fields } } }),
+      scratchHttp(commit).on("GET", "/api/ce/task", { json: { task: { ...task, ...fields } } }),
     ),
-    ...[[], [{ key: "other" }], [{ key: "A42", revision: "wrong" }]].map((analyses) =>
-      scratchHttp().on("GET", latestPath, { json: { analyses } }),
+    ...[[], [{ key: "other", revision: commit }], [{ key: "A42" }], [{ key: "A42", revision: "wrong" }]].map((analyses) =>
+      scratchHttp(commit).on("GET", latestPath, { json: { analyses } }),
     ),
   ]) {
     await assert.rejects(reanalyze(input, scratch, { fetch: http.fetch, run: fakeScanner() }),
@@ -245,8 +245,8 @@ test("a scratch queue holds through the final check, releases on interference an
   let notify!: () => void;
   const checking = new Promise<void>((resolve) => { notify = resolve; });
   let reads = 0;
-  const firstHttp = scratchHttp().on("GET", latestPath, async () => {
-    if (++reads === 1) return { json: { analyses: [{ key: "A42" }] } };
+  const firstHttp = scratchHttp(commit).on("GET", latestPath, async () => {
+    if (++reads === 1) return { json: { analyses: [{ key: "A42", revision: commit }] } };
     notify();
     await paused;
     return { json: { analyses: [{ key: "foreign" }] } };
@@ -254,9 +254,9 @@ test("a scratch queue holds through the final check, releases on interference an
   const first = reanalyze(input, scratch, { fetch: firstHttp.fetch, run: fakeScanner() });
   await checking;
   const calls: ScanCall[] = [];
-  const second = reanalyze(input, scratch, { fetch: scratchHttp().fetch, run: fakeScanner({}, calls) });
+  const second = reanalyze(input, scratch, { fetch: scratchHttp(commit).fetch, run: fakeScanner({}, calls) });
   const other = { ...scratch, sonar: { ...scratch.sonar, verifyProjectKey: "independent" } };
-  const otherHttp = scratchHttp().on("GET", "/api/ce/task", { json: { task: { ...task, componentKey: "independent" } } });
+  const otherHttp = scratchHttp(commit).on("GET", "/api/ce/task", { json: { task: { ...task, componentKey: "independent" } } });
   await reanalyze(input, other, { fetch: otherHttp.fetch, run: fakeScanner() });
   assert.equal(calls.length, 0);
   release();

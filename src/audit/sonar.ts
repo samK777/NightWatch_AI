@@ -179,7 +179,7 @@ export class SonarClient {
   async assertLatestAnalysis(analysisId: string, commit: string): Promise<void> {
     const { analyses } = await this.#get("api/project_analyses/search", { project: this.#projectKey, ps: 1 });
     const latest = obj(Array.isArray(analyses) ? analyses[0] : null);
-    if (latest.key !== analysisId || (latest.revision !== undefined && latest.revision !== commit)) {
+    if (latest.key !== analysisId || latest.revision !== commit) {
       // Untrusted external evidence blocks the audit; it does not prove the tested fix is bad.
       throw new SonarError("task_failed", `cannot confirm latest analysis ${analysisId} for ${this.#projectKey} at ${commit}`);
     }
