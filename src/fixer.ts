@@ -276,7 +276,8 @@ export function discardBranch(cfg: TreeConfig, branch: string, worktree: string,
   if (git(cfg.repoDir, ["rev-parse", "--verify", `refs/heads/${branch}`]).trim() !== owner.tip) throw new Error(`unexpected tip for ${branch}`);
   if (present && git(worktree, ["status", "--porcelain", "--ignored", "--untracked-files=all"])) throw new Error(`dirty worktree: ${worktree}`);
   git(cfg.repoDir, ["worktree", "remove", worktree]);
-  git(cfg.repoDir, ["branch", "-D", branch]);
+  // Compare under Git's ref lock: never delete a concurrent writer's replacement commit.
+  git(cfg.repoDir, ["update-ref", "--no-deref", "-d", `refs/heads/${branch}`, owner.tip]);
 }
 
 /** Runs Tirion once as an Omega subagent in the worktree. */

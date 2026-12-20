@@ -123,6 +123,15 @@ test("C5 push to main, force-push and merge are rejected; a fix branch push is a
   assert.equal(checkGitCommand(["switch", "-c", "fix/A", "origin/main"]).ok, true);
 });
 
+test("ref cleanup only allows conditional deletion of a local fix branch", () => {
+  const remove = ["update-ref", "--no-deref", "-d"];
+  const tip = "a".repeat(40);
+  assert.ok(checkGitCommand([...remove, "refs/heads/fix/F1", tip]).ok);
+  assert.equal(checkGitCommand([...remove, "refs/heads/main", tip]).ok, false);
+  assert.equal(checkGitCommand([...remove, "refs/heads/fix/F1"]).ok, false);
+  assert.equal(checkGitCommand([...remove, "refs/heads/fix/F1", "HEAD"]).ok, false);
+});
+
 test("isTestPath recognises common layouts", () => {
   for (const p of ["test/a.js", "a/tests/b.py", "x/__tests__/y.ts", "a.test.tsx", "b.spec.mjs", "test_app.py", "app_test.go", "conftest.py"]) {
     assert.ok(isTestPath(p), p);

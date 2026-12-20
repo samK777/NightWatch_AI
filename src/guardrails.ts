@@ -161,6 +161,13 @@ export function checkGitCommand(args: string[]): GuardResult {
   if (sub === "merge" || sub === "rebase" || sub === "cherry-pick" || sub === "pull") {
     violations.push(`git ${sub} is not allowed: agents never merge`);
   }
+  if (sub === "update-ref") {
+    const [mode, operation, ref, tip] = rest;
+    if (rest.length !== 4 || mode !== "--no-deref" || operation !== "-d" ||
+        !/^refs\/heads\/fix\/[\w.-]+$/.test(ref) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tip)) {
+      violations.push("update-ref requires a local fix branch and its expected commit");
+    }
+  }
   if (sub === "push") {
     if (rest.some((a) => a === "-f" || a === "--force" || a.startsWith("--force-") || a === "--mirror" || a === "--all")) {
       violations.push("force-push, --mirror and --all pushes are not allowed");
