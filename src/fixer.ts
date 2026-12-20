@@ -100,6 +100,7 @@ export function buildFixPrompt(f: FindingRecord): string {
     "- Never add suppression comments (NOSONAR, eslint-disable, @ts-ignore, # noqa, nosec, ...) or change any analysis, lint or CI configuration.",
     "- Never write exploit, payload or proof-of-concept code.",
     "- Do not run git; the crew commits your change.",
+    "- Dependencies are not installed in this worktree, so do not run the test suite, import the app, or install packages: a missing package there is expected, not a failure of your change. The crew runs the full test suite in an isolated container, before and after your change, once you finish. A syntax check such as `node --check <file>` is fine.",
     "- If the finding cannot be fixed safely within these rules, change nothing and say why.",
     "",
     "Finish with one line: what you changed and why.",
@@ -161,16 +162,19 @@ export function parseTirionResult(stdout: string, exitCode: number | null): Tiri
   if (typeof err === "string") error = err;
   else if (err && typeof err === "object") error = String((err as Obj).message ?? JSON.stringify(err));
   const ok = status === "completed" && code === 0;
+  const finalText = typeof r.final_text === "string" ? r.final_text : "";
+  // Tirion's own last line says why it stopped (e.g. a check it could not run); keep it next to the status.
+  const lastLine = finalText.trim().split("\n").pop()?.trim().slice(0, 300) ?? "";
   return {
     ok,
     status,
     exitCode: code,
-    finalText: typeof r.final_text === "string" ? r.final_text : "",
+    finalText,
     sessionId: typeof r.session_id === "string" ? r.session_id : null,
     tokensIn: num(turn.input_tokens),
     tokensOut: num(turn.output_tokens),
     cost: num(turn.estimated_usd_micros) / 1_000_000,
-    error: ok ? null : (error ?? `tirion ${status}, exit ${code}`),
+    error: ok ? null : (error ?? `tirion ${status}, exit ${code}${lastLine ? `: ${lastLine}` : ""}`),
   };
 }
 

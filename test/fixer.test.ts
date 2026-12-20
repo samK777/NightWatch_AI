@@ -66,7 +66,7 @@ const ctx = (attempts = 0) => ({ runId: "run-1", step: "3 of 6", attempts });
 
 test("the prompt names the finding and the hard rules", () => {
   const p = buildFixPrompt(finding);
-  for (const s of ["AZx1-abc", "javascript:S2076", "CRITICAL", "src/run.js, lines 1-1", "CWE: 78", "Edit only src/run.js", "Never edit, add, delete, skip or weaken a test", "NOSONAR", "Do not run git", "exploit"]) {
+  for (const s of ["AZx1-abc", "javascript:S2076", "CRITICAL", "src/run.js, lines 1-1", "CWE: 78", "Edit only src/run.js", "Never edit, add, delete, skip or weaken a test", "NOSONAR", "Do not run git", "exploit", "Dependencies are not installed in this worktree", "isolated container"]) {
     assert.ok(p.includes(s), s);
   }
   assert.ok(!buildFixPrompt({ ...finding, type: "SECURITY_HOTSPOT", cwe: undefined }).includes("CWE"));
@@ -98,6 +98,10 @@ test("parseTirionResult reads outcome, session, tokens and cost, and never throw
   assert.equal(parseTirionResult('{"outcome":{"status":"failed"},"error":{"message":"m"}}', 1).error, "m");
   assert.equal(parseTirionResult('{"outcome":{"status":"failed"},"error":{"code":7}}', 1).error, '{"code":7}');
   assert.equal(parseTirionResult('{"exit_code":1}', 1).error, "tirion unknown, exit 1");
+  assert.equal(
+    parseTirionResult('{"outcome":{"status":"incomplete"},"exit_code":1,"final_text":"Patched it.\\nTests could not run: express is not installed."}', 1).error,
+    "tirion incomplete, exit 1: Tests could not run: express is not installed.",
+  );
   assert.match(parseTirionResult("", null).error ?? "", /no result-json/);
   assert.match(parseTirionResult("{broken", 0).error ?? "", /not valid JSON/);
   const noUsage = parseTirionResult('{"outcome":{"status":"completed"},"exit_code":0,"usage":{"turn":{"input_tokens":"x"}}}', 0);
