@@ -115,3 +115,11 @@ never rerun against a clone whose existing fix branch you want to keep.
 - [evidence/d9-sandbox.txt](evidence/d9-sandbox.txt): sandbox isolation (no network, timeout kill,
   host repo untouched).
 - Run logs: [runs/](runs/).
+
+## Night shift (owner: Samriddhi)
+
+`node scripts/night-shift.ts --findings findings.json [--dry-run]` reads Sonar findings from a JSON file, converts
+them to `FindingRecord`s and runs them through Omega (validate, Tirion fix, sandbox, guard rails, Auditor).
+Settings, mapping rules and restart behaviour: [docs/night-shift.md](docs/night-shift.md); the coordinator:
+[docs/omega.md](docs/omega.md). Required: `NIGHTWATCH_TARGET_REPO`, `NIGHTWATCH_SANDBOX_IMAGE`, and the SonarCloud
+variables in `.env.example`.
