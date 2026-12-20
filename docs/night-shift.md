@@ -66,7 +66,10 @@ SonarCloud settings are the Auditor's (`SONAR_TOKEN`, `SONAR_ORGANIZATION`, `SON
 `SONAR_HOST_URL`, `SONAR_SCANNER`, see `.env.example`). The runner **refuses to start** when they are incomplete or the
 scanner cannot be found, because a blocked audit sends the finding to `needs_human`, which is terminal. If
 `SONAR_SCANNER` is unset and `node_modules/.bin/sonar-scanner-npm` exists (`npm install` gets `@sonar/scan`), that
-absolute path is used. GitHub settings (`GITHUB_TOKEN`, `GITHUB_REPO`) decide draft PR vs local proposal (docs/auditing.md).
+absolute path is used. On SonarCloud the runner also checks the token at start (`src/audit/preflight.ts`):
+`GET api/authentication/validate` and `GET api/organizations/search?member=true`. It refuses to start if the token
+is invalid or its account is not a member of `SONAR_ORGANIZATION`, because every re-analysis would then be refused. A
+network error during this check is only a warning. GitHub settings (`GITHUB_TOKEN`, `GITHUB_REPO`) decide draft PR vs local proposal (docs/auditing.md).
 
 Printed settings are a fixed whitelist (paths, refs, image, concurrency, Sonar host and project), each redacted; test
 commands, tokens and other variable values are never printed. Every printed line goes through `redact()`.

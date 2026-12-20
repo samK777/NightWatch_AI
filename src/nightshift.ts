@@ -7,16 +7,16 @@
  * Input is a list of records (`unknown[]`): a findings file or the live Hunter's queue (src/hunter.ts) go through
  * the same run/summary code. withDeliverables adds the PR step and the Morning Report for the full night shift.
  */
-import { accessSync, constants, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { ConfigError, loadAuditConfig, missingForLiveSonar } from "./audit/config.ts";
 import type { FixerConfig } from "./fixer.ts";
 import type { IngestResult } from "./ingest.ts";
 import { ingestRecords, readFindingsFile } from "./ingest.ts";
 import type { OmegaOptions, OmegaSummary } from "./omega.ts";
 import { runOmega } from "./omega.ts";
-import { UnsafePathError, isSafeId, resolveAllowedDir, resolveInside } from "./paths.ts";
+import { UnsafePathError, findExecutable, isSafeId, resolveAllowedDir, resolveInside } from "./paths.ts";
 import { oneLine, redact } from "./runlog.ts";
 import type { SandboxConfig } from "./sandbox.ts";
 import { DEFAULT_LIMITS } from "./sandbox.ts";
@@ -131,22 +131,6 @@ const DEFAULTS = {
   sandboxTimeoutMs: 300_000,
   concurrency: 1,
 } as const;
-
-function findExecutable(command: string, env: NodeJS.ProcessEnv): string | null {
-  const ok = (p: string): boolean => {
-    try {
-      accessSync(p, constants.X_OK);
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  };
-  if (command.includes("/") || isAbsolute(command)) return ok(command) ? command : null;
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (dir && isAbsolute(dir) && ok(join(dir, command))) return join(dir, command);
-  }
-  return null;
-}
 
 const list = (flag: string[] | undefined, envValue: string | undefined): string[] =>
   (flag && flag.length > 0 ? flag : (envValue ?? "").split(",")).map((s) => s.trim()).filter(Boolean);

@@ -10,7 +10,27 @@
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
+
+/**
+ * Absolute path of an executable: `command` itself when it contains a slash, else the first match in the
+ * absolute directories of `env.PATH`. Null when nothing executable is found.
+ */
+export function findExecutable(command: string, env: NodeJS.ProcessEnv): string | null {
+  const ok = (p: string): boolean => {
+    try {
+      accessSync(p, constants.X_OK);
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (command.includes("/") || isAbsolute(command)) return ok(command) ? command : null;
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (dir && isAbsolute(dir) && ok(join(dir, command))) return join(dir, command);
+  }
+  return null;
+}
 
 /** Characters allowed in an id used as (part of) a file name. */
 const SAFE_ID_RE = /^[A-Za-z0-9._-]+$/;

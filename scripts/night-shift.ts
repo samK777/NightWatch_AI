@@ -20,7 +20,8 @@
  */
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadAuditConfig, loadDotEnv } from "../src/audit/config.ts";
+import { describeConfig, loadAuditConfig, loadDotEnv } from "../src/audit/config.ts";
+import { checkSonarAccess } from "../src/audit/preflight.ts";
 import { writeReport } from "../src/audit/reporter.ts";
 import type { FindingRecord } from "../src/contracts.ts";
 import type { HuntResult } from "../src/hunter.ts";
@@ -41,7 +42,7 @@ import {
 } from "../src/nightshift.ts";
 import type { OmegaOptions } from "../src/omega.ts";
 import { runOmega } from "../src/omega.ts";
-import { resolveAllowedDir } from "../src/paths.ts";
+import { findExecutable, resolveAllowedDir } from "../src/paths.ts";
 import { oneLine, redact } from "../src/runlog.ts";
 
 const USAGE =
@@ -117,6 +118,15 @@ async function main(): Promise<number> {
   const { options: checked, problems, warnings, settings } = resolveNightShiftConfig(values, process.env);
   for (const line of printableSettings(settings, process.env)) say(`# ${line}`);
   for (const w of warnings) warn(`warning: ${w}`);
+  // Which Sonar and PR mode this run will use (names and modes only, never a token value).
+  if (checked) say(`# ${describeConfig(checked.audit.config)}`);
+  // A token outside SONAR_ORGANIZATION would block every audit (needs_human): refuse before any finding is touched.
+  if (checked) {
+    const access = await checkSonarAccess(checked.audit.config.sonar);
+    if (access.note) warn(`warning: ${access.note}`);
+    if (access.problem && values["allow-blocked-audit"]) warn(`warning: ${access.problem}; --allow-blocked-audit: every audit will be blocked (needs_human), no PR step`);
+    else if (access.problem) problems.push(access.problem);
+  }
 
   if (values["dry-run"]) {
     let records: unknown[];
@@ -135,7 +145,7 @@ async function main(): Promise<number> {
     for (const p of problems) say(`# would not run yet: ${p}`);
     return 0;
   }
-  if (!checked) {
+  if (!checked || problems.length > 0) {
     for (const p of problems) warn(`error: ${p}`);
     warn("nothing was run");
     return 2;
@@ -144,6 +154,18 @@ async function main(): Promise<number> {
   // --- the full flow: fixer choice, PR step and Morning Report on top of the checked settings ---
   const fixerChoice = values.fixer ?? "tirion";
   if (!(FIXERS as readonly string[]).includes(fixerChoice)) throw new UsageError(`--fixer must be one of: ${FIXERS.join(", ")}`);
+  // Under the supervisor or launchd PATH is fixed (SAFE_PATH): a Tirion that cannot be found would fail every
+  // finding at once ("no result-json" -> needs_human). Refuse to start instead.
+  if (fixerChoice === "tirion") {
+    const wanted = checked.remediation?.fixer?.tirionBin ?? "tirion";
+    const found = findExecutable(wanted, process.env);
+    if (!found) {
+      warn(`error: Tirion "${wanted}" not found on PATH; set NIGHTWATCH_TIRION_BIN (or --tirion-bin) to its absolute path`);
+      warn("nothing was run");
+      return 2;
+    }
+    say(`# tirion: ${found}`);
+  }
   const pollIntervalMs = positiveNumber("poll-interval-ms", values["poll-interval-ms"], DEFAULT_POLL_INTERVAL_MS, true) as number;
   const maxHours = positiveNumber("max-hours", values["max-hours"], undefined, false);
   const maxFindings = positiveNumber("max-findings", values["max-findings"], undefined, true);

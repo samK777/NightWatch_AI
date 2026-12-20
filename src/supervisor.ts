@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { IN_FLIGHT_STATUSES } from "./contracts.ts";
-import { assertSafeId, isSafeId, resolveAllowedDir, resolveInside, safeEnv } from "./paths.ts";
+import { assertSafeId, findExecutable, isSafeId, resolveAllowedDir, resolveInside, safeEnv } from "./paths.ts";
 import { readFindingState, statePath, writeJsonAtomic } from "./remediation.ts";
 import { RunLog } from "./runlog.ts";
 
@@ -169,6 +169,12 @@ export class Supervisor {
   readonly stateDir: string;
   readonly runsDir: string;
   readonly heartbeatFile: string;
+  /**
+   * Tirion's absolute path, found on the supervisor's own PATH before the runner gets SAFE_PATH (Tirion usually lives
+   * in ~/.local/bin, which SAFE_PATH leaves out). Null when the runner is told already (NIGHTWATCH_TIRION_BIN,
+   * --tirion-bin, a stand-in --fixer) or nothing was found; then the runner reports the problem itself.
+   */
+  readonly tirionBin: string | null;
   readonly statePath: string;
   readonly script: string;
   readonly childArgs: readonly string[];
@@ -203,6 +209,8 @@ export class Supervisor {
     // The runner prefers its own --heartbeat over NW_HEARTBEAT_FILE, so the watchdog must watch that file too.
     this.heartbeatFile = allowedFile(options.heartbeatFile ?? optionValue(this.childArgs, "heartbeat") ?? DEFAULT_HEARTBEAT_FILE);
     this.statePath = resolveInside(this.stateDir, SUPERVISOR_STATE_FILE);
+    const told = fromEnv("NIGHTWATCH_TIRION_BIN") ?? optionValue(this.childArgs, "tirion-bin") ?? optionValue(this.childArgs, "fixer");
+    this.tirionBin = told === undefined ? findExecutable("tirion", this.#env) : null;
     this.#o = {
       watchdogMs: options.watchdogMs ?? 600_000,
       checkMs: options.checkMs ?? 5_000,
@@ -363,7 +371,12 @@ export class Supervisor {
       this.#write("restart", `restart ${this.#state.restarts}`, `restarted (restart ${this.#state.restarts})`);
     }
     mkdirSync(dirname(this.heartbeatFile), { recursive: true });
-    const env = safeEnv({ ...this.#env, NW_RUN_ID: this.runId, NW_HEARTBEAT_FILE: this.heartbeatFile });
+    const env = safeEnv({
+      ...this.#env,
+      NW_RUN_ID: this.runId,
+      NW_HEARTBEAT_FILE: this.heartbeatFile,
+      ...(this.tirionBin ? { NIGHTWATCH_TIRION_BIN: this.tirionBin } : {}),
+    });
     const child = spawn(process.execPath, [this.script, ...this.childArgs], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     this.#child = child;
     this.#childStartedAt = this.#now().getTime();
