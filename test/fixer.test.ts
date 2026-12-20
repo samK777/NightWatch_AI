@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { FindingRecord } from "../src/contracts.ts";
@@ -144,19 +144,25 @@ test("the parent's secrets do not reach tirion unless named in secretEnv", async
 
 test("a rerun after a crash starts from a CLEAN branch: partial commits and files are gone", async () => {
   const c = cfg("edit");
-  const { branch, worktree } = prepareCleanBranch(c, finding.key);
+  const child = `import { prepareCleanBranch } from './src/fixer.ts';
+    console.log(JSON.stringify(prepareCleanBranch(JSON.parse(process.argv[1]), process.argv[2], process.argv[3])));`;
+  const { branch, worktree } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", child, JSON.stringify(c), finding.key, ctx().runId], { encoding: "utf8" }));
   writeFileSync(join(worktree, "src/run.js"), "half-done edit\n");
   writeFileSync(join(worktree, "stray.txt"), "left by a killed run\n");
   execFileSync("git", ["-C", worktree, "commit", "-qam", "partial"]);
+  const other = await runFixer(finding, c, { ...ctx(), runId: "another-run" });
+  assert.match(other.result.reason, /ownership mismatch/);
   const r = await runFixer(finding, c, ctx());
-  assert.equal(r.result.outcome, "ok");
+  assert.equal(r.result.outcome, "ok", r.result.reason);
   assert.equal(r.branch, branch);
   assert.equal(readFileSync(join(worktree, "src/run.js"), "utf8"), "exec('job ' + name);\n// fixed\n");
   assert.ok(!existsSync(join(worktree, "stray.txt")));
   const subjects = execFileSync("git", ["-C", worktree, "log", "--format=%s"], { encoding: "utf8" }).trim().split("\n");
   assert.deepEqual(subjects, ["fix(security): javascript:S2076 in src/run.js (AZx1-abc)", "base"]);
-  rmSync(worktree, { recursive: true, force: true });
-  assert.equal((await runFixer(finding, c, ctx())).result.outcome, "ok", "a worktree folder deleted by hand is recovered too");
+  const backup = readdirSync(c.worktreeRoot).find((name) => name.startsWith("nightwatch-recovery-"));
+  assert.ok(backup);
+  assert.equal(readFileSync(join(c.worktreeRoot, backup, "stray.txt"), "utf8"), "left by a killed run\n");
+  assert.equal(readFileSync(join(c.worktreeRoot, backup, "src/run.js"), "utf8"), "half-done edit\n");
 });
 
 test("C7 a tirion failure discards the branch; the 2nd failure needs a human", async () => {
@@ -214,19 +220,55 @@ test("unreadable output, a hang, a missing binary and a bad base ref all fail cl
   assert.match(badRef.result.reason, /could not make a clean branch/);
 });
 
-test("a clean branch is made even when an earlier run's worktree elsewhere still holds the branch", () => {
+test("external and active worktrees are preserved, even for the same run", () => {
   const c = cfg("edit");
-  const first = prepareCleanBranch(c, "F3");
-  const second = prepareCleanBranch({ ...c, worktreeRoot: join(dirname(c.worktreeRoot), "trees-2") }, "F3");
-  assert.equal(second.branch, first.branch);
-  assert.equal(existsSync(first.worktree), false);
-  assert.equal(execFileSync("git", ["-C", second.worktree, "branch", "--show-current"], { encoding: "utf8" }).trim(), first.branch);
+  const { branch, worktree } = prepareCleanBranch(c, "F3", "run");
+  const other = { ...c, worktreeRoot: join(dirname(c.worktreeRoot), "trees-2") };
+  assert.throws(() => prepareCleanBranch(other, "F3", "run"), /external/);
+  assert.throws(() => discardBranch(other, branch, worktree, "run"), /unexpected/);
+  assert.throws(() => prepareCleanBranch(c, "F3", "run"), /active/);
+  assert.throws(() => discardBranch(c, branch, worktree, "other"), /ownership/);
+  assert.equal(execFileSync("git", ["-C", worktree, "branch", "--show-current"], { encoding: "utf8" }).trim(), branch);
+});
+
+test("an unowned branch, checkout, directory or symlink at the expected path is not disposable", () => {
+  const c = cfg("edit");
+  const branch = "fix/F3";
+  const worktree = join(c.worktreeRoot, "fix-F3");
+  const git = (...args: string[]) => execFileSync("git", ["-C", c.repoDir, ...args], { encoding: "utf8" });
+  git("branch", branch);
+  assert.throws(() => prepareCleanBranch(c, "F3", "run"), /unowned/);
+  git("worktree", "add", "-q", worktree, branch);
+  writeFileSync(join(worktree, "mine"), "do not lose");
+  assert.throws(() => prepareCleanBranch(c, "F3", "run"), /unowned/);
+  assert.throws(() => discardBranch(c, branch, worktree, "run"), /unowned/);
+  assert.equal(readFileSync(join(worktree, "mine"), "utf8"), "do not lose");
+  const folder = join(c.worktreeRoot, "fix-F4");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "mine"), "mine");
+  symlinkSync(folder, join(c.worktreeRoot, "fix-F5"));
+  for (const id of ["F4", "F5"]) assert.throws(() => prepareCleanBranch(c, id, "run"));
+  assert.equal(readFileSync(join(folder, "mine"), "utf8"), "mine");
+});
+
+test("discard refuses dirty, changed-tip and locked fixer checkouts", () => {
+  const c = cfg("edit");
+  const { branch, worktree } = prepareCleanBranch(c, "F3", "run");
+  const discard = () => discardBranch(c, branch, worktree, "run");
+  execFileSync("git", ["-C", c.repoDir, "worktree", "lock", worktree]);
+  assert.throws(discard, /locked/);
+  execFileSync("git", ["-C", c.repoDir, "worktree", "unlock", worktree]);
+  writeFileSync(join(worktree, "src/run.js"), "my work");
+  assert.throws(discard, /dirty/);
+  execFileSync("git", ["-C", worktree, "commit", "-qam", "user commit"]);
+  assert.throws(discard, /unexpected tip/);
+  assert.equal(readFileSync(join(worktree, "src/run.js"), "utf8"), "my work");
 });
 
 test("discardBranch removes the worktree and branch even when the folder is already gone", () => {
   const c = cfg("edit");
-  const { branch, worktree } = prepareCleanBranch(c, "F2");
+  const { branch, worktree } = prepareCleanBranch(c, "F2", "run");
   rmSync(worktree, { recursive: true, force: true });
-  discardBranch(c, branch, worktree);
+  discardBranch(c, branch, worktree, "run");
   assert.equal(execFileSync("git", ["-C", c.repoDir, "branch", "--list", branch], { encoding: "utf8" }).trim(), "");
 });
