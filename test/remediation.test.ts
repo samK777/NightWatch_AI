@@ -216,11 +216,12 @@ test("validator low_risk_skip -> skipped; later steps pass through without doing
 });
 
 test("validator needs_human stops the run at needs_human", async () => {
-  const { calls, options } = setup({
+  const { calls, options, stateDir } = setup({
     validate: (_f, ctx) => result(ctx, { outcome: "needs_human", next_status: "needs_human", verdict: "needs_human", reason: "no entry points" }),
   });
   const r = await runRemediation(finding, options);
   assert.equal(r.status, "needs_human");
+  assert.equal(readFindingState(stateDir, finding.key)?.last_error, "no entry points", "the Morning Report shows this reason");
   assert.equal(calls.fix, 0);
 });
 
@@ -246,6 +247,19 @@ test("C7 a failed fix is discarded on the 1st attempt and needs a human on the 2
   assert.equal(r2.status, "needs_human");
   assert.equal(r2.attempts, 2);
   assert.equal(r2.results[1].next_status, "needs_human");
+});
+
+test("a retry tells the Fixer why the last attempt failed, also under a new run id; a first attempt gets nothing", async () => {
+  const seen: Array<string | undefined> = [];
+  const { options } = setup({
+    fix: (f, ctx) => {
+      seen.push(ctx.previousFailure);
+      return failedFix(f, ctx);
+    },
+  });
+  await runRemediation(finding, options);
+  await runRemediation(finding, { ...options, runId: "run-2" });
+  assert.deepEqual(seen, [undefined, "provider error: rate limited"]);
 });
 
 test("regression FAIL discards the branch: status discarded with the reason", async () => {

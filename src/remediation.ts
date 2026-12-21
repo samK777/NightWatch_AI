@@ -95,6 +95,8 @@ export interface StepContext {
   step: string;
   /** Failed attempts on this finding before this run. */
   attempts: number;
+  /** Why the last attempt failed; set on a retry only. */
+  previousFailure?: string;
   now: () => Date;
 }
 
@@ -384,7 +386,9 @@ async function step(
   safeLog(ctx, { agent: s.agent, finding_id: ctx.findingId, step: stepLabel(k), action: `start ${s.id}`, result: `status ${s.status}` });
   const now = () => ctx.deps.now();
   const t0 = now().getTime();
-  return toJson(await body({ runId: prev.carry.run_id, step: stepLabel(k), attempts: prev.carry.attempts, now }, t0));
+  const lastError = prev.carry.attempts > 0 ? readFindingState(ctx.stateDir, ctx.findingId)?.last_error : null;
+  const c: StepContext = { runId: prev.carry.run_id, step: stepLabel(k), attempts: prev.carry.attempts, now, ...(lastError ? { previousFailure: lastError } : {}) };
+  return toJson(await body(c, t0));
 }
 
 /** Discards a failed branch; a cleanup error is added to the evidence, never thrown. */
@@ -572,7 +576,8 @@ function saver(ctx: Ctx): (event: AgentWorkflowStreamEvent) => void {
       status: handoff.status,
       branch: handoff.branch,
       attempts: carry.attempts,
-      ...(carry.last?.outcome === "fail" ? { last_error: carry.last.reason } : {}),
+      // Also for skips and needs_human, so the Morning Report can say why.
+      ...(carry.last && carry.last.outcome !== "ok" ? { last_error: carry.last.reason } : {}),
     });
     const rec = carry.last;
     if (!rec) {
@@ -686,7 +691,7 @@ export async function runRemediation(finding: FindingRecord, opts: RemediationOp
     ctx = contextFor({ ...opts }, runId, findingId, restarts);
     rmSync(checkpointPath(opts.stateDir, findingId), { force: true });
     const state = before && before.run_id === runId ? before : newFindingState(runId, findingId, ctx.deps.now());
-    writeJsonAtomic(statePath(opts.stateDir, findingId), { ...state, status: "queued", attempts, restarts, branch: null, updated_at: ctx.deps.now().toISOString() });
+    writeJsonAtomic(statePath(opts.stateDir, findingId), { ...state, status: "queued", attempts, restarts, branch: null, last_error: before?.last_error ?? null, updated_at: ctx.deps.now().toISOString() });
     safeLog(ctx, { agent: "system", finding_id: findingId, step: stepLabel(1), action: "start", result: `remediation run, attempt ${attempts + 1} of ${MAX_ATTEMPTS}` });
     const input: RunInput = { run_id: runId, finding: parsed, attempts };
     const out = await buildRunner(ctx).run(remediationWorkflow(), { input: toJson(input) as JsonValue });
