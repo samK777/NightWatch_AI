@@ -116,6 +116,8 @@ never rerun against a clone whose existing fix branch you want to keep.
 
 ### Evidence
 
+- [Six-hour supervised run](evidence/six-hour-run.md): 6 hours, 36 polls, no restarts, three draft PRs
+  opened and four findings sent to a human. All fixing finished in the first five minutes.
 - [Two rejected patches](evidence/standin-escalation.txt) and [trace](runs/standin-escalation-27cf27e1-c942-42a3-9cf8-d547ac1440f2.jsonl):
   `node scripts/check-escalation.ts` uses a temporary clone of `.e2e/target` and the local Docker image.
   Two separate processes reuse saved state without supplying `--attempts`. The **stand-in** changes the

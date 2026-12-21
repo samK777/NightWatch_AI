@@ -1,6 +1,6 @@
 # Readiness checks, 20 December 2026
 
-**One live finding delivered. The six-hour run is still outstanding.** Neither 30-minute check is the six-hour run.
+**Update, 21 December: the [six-hour run](six-hour-run.md) is complete.** The checks below were recorded before it. Neither 30-minute check is the six-hour run.
 
 - [Live delivery](d1-live-verify-3.txt): after the earlier blocked attempts, the S4790 finding passed Docker regression and the separate Sonar verification project. NightWatch opened [target draft PR #1](https://github.com/ujj14kal/nightwatch-target/pull/1). This is evidence for that single run, not for subsequent hardening changes.
 
