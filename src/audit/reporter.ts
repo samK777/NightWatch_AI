@@ -53,6 +53,8 @@ export interface MorningReport {
   findings: FindingReport[];
   agents: Record<string, AgentTotals>;
   resumes: number;
+  /** Runner restarts by the supervisor (src/supervisor.ts): its "system" / "restart" run-log lines. */
+  process_restarts: number;
   /** Lines of the run log that could not be parsed (a torn last line after a crash, for example). */
   unreadable_log_lines: number;
 }
@@ -175,6 +177,7 @@ export function buildReport(opts: BuildReportOptions): MorningReport {
     findings,
     agents,
     resumes: entries.filter((e) => e.action === "resume").length,
+    process_restarts: entries.filter((e) => e.agent === "system" && e.action === "restart").length,
     unreadable_log_lines: unreadable,
   };
 }
@@ -249,7 +252,7 @@ export function renderMarkdown(r: MorningReport, env: NodeJS.ProcessEnv = proces
     "| Finding | Branch | Result | Dashboard |",
     (f) => `| ${cell(f.finding_id)} | ${cell(f.audit?.sonar?.branch)} | ${cell(sonarLine(f.audit))} | ${cell(f.audit?.sonar?.dashboard_url)} |`);
 
-  out.push("## Run health", "", `- Resumes after a crash or restart: ${r.resumes}`, `- Restarts recorded on findings: ${r.findings.reduce((n, f) => n + f.restarts, 0)}`);
+  out.push("## Run health", "", `- Resumes after a crash or restart: ${r.resumes}`, `- Restarts recorded on findings: ${r.findings.reduce((n, f) => n + f.restarts, 0)}`, `- Process restarts survived (supervisor): ${r.process_restarts}`);
   if (r.unreadable_log_lines > 0) out.push(`- Unreadable run-log lines: ${r.unreadable_log_lines}`);
   out.push("", "| Agent | Actions | Tokens in | Tokens out | Cost | Time |", "|---|---|---|---|---|---|");
   for (const [name, a] of Object.entries(r.agents).sort(([x], [y]) => x.localeCompare(y))) {

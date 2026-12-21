@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { FindingRecord } from "../src/contracts.ts";
@@ -66,7 +66,7 @@ const ctx = (attempts = 0) => ({ runId: "run-1", step: "3 of 6", attempts });
 
 test("the prompt names the finding and the hard rules", () => {
   const p = buildFixPrompt(finding);
-  for (const s of ["AZx1-abc", "javascript:S2076", "CRITICAL", "src/run.js, lines 1-1", "CWE: 78", "Edit only src/run.js", "Never edit, add, delete, skip or weaken a test", "NOSONAR", "Do not run git", "exploit"]) {
+  for (const s of ["AZx1-abc", "javascript:S2076", "CRITICAL", "src/run.js, lines 1-1", "CWE: 78", "Edit only src/run.js", "Never edit, add, delete, skip or weaken a test", "NOSONAR", "Do not run git", "exploit", "Dependencies are not installed in this worktree", "isolated container"]) {
     assert.ok(p.includes(s), s);
   }
   assert.ok(!buildFixPrompt({ ...finding, type: "SECURITY_HOTSPOT", cwe: undefined }).includes("CWE"));
@@ -98,6 +98,10 @@ test("parseTirionResult reads outcome, session, tokens and cost, and never throw
   assert.equal(parseTirionResult('{"outcome":{"status":"failed"},"error":{"message":"m"}}', 1).error, "m");
   assert.equal(parseTirionResult('{"outcome":{"status":"failed"},"error":{"code":7}}', 1).error, '{"code":7}');
   assert.equal(parseTirionResult('{"exit_code":1}', 1).error, "tirion unknown, exit 1");
+  assert.equal(
+    parseTirionResult('{"outcome":{"status":"incomplete"},"exit_code":1,"final_text":"Patched it.\\nTests could not run: express is not installed."}', 1).error,
+    "tirion incomplete, exit 1: Tests could not run: express is not installed.",
+  );
   assert.match(parseTirionResult("", null).error ?? "", /no result-json/);
   assert.match(parseTirionResult("{broken", 0).error ?? "", /not valid JSON/);
   const noUsage = parseTirionResult('{"outcome":{"status":"completed"},"exit_code":0,"usage":{"turn":{"input_tokens":"x"}}}', 0);
@@ -140,19 +144,25 @@ test("the parent's secrets do not reach tirion unless named in secretEnv", async
 
 test("a rerun after a crash starts from a CLEAN branch: partial commits and files are gone", async () => {
   const c = cfg("edit");
-  const { branch, worktree } = prepareCleanBranch(c, finding.key);
+  const child = `import { prepareCleanBranch } from './src/fixer.ts';
+    console.log(JSON.stringify(prepareCleanBranch(JSON.parse(process.argv[1]), process.argv[2], process.argv[3])));`;
+  const { branch, worktree } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", child, JSON.stringify(c), finding.key, ctx().runId], { encoding: "utf8" }));
   writeFileSync(join(worktree, "src/run.js"), "half-done edit\n");
   writeFileSync(join(worktree, "stray.txt"), "left by a killed run\n");
   execFileSync("git", ["-C", worktree, "commit", "-qam", "partial"]);
+  const other = await runFixer(finding, c, { ...ctx(), runId: "another-run" });
+  assert.match(other.result.reason, /ownership mismatch/);
   const r = await runFixer(finding, c, ctx());
-  assert.equal(r.result.outcome, "ok");
+  assert.equal(r.result.outcome, "ok", r.result.reason);
   assert.equal(r.branch, branch);
   assert.equal(readFileSync(join(worktree, "src/run.js"), "utf8"), "exec('job ' + name);\n// fixed\n");
   assert.ok(!existsSync(join(worktree, "stray.txt")));
   const subjects = execFileSync("git", ["-C", worktree, "log", "--format=%s"], { encoding: "utf8" }).trim().split("\n");
   assert.deepEqual(subjects, ["fix(security): javascript:S2076 in src/run.js (AZx1-abc)", "base"]);
-  rmSync(worktree, { recursive: true, force: true });
-  assert.equal((await runFixer(finding, c, ctx())).result.outcome, "ok", "a worktree folder deleted by hand is recovered too");
+  const backup = readdirSync(c.worktreeRoot).find((name) => name.startsWith("nightwatch-recovery-"));
+  assert.ok(backup);
+  assert.equal(readFileSync(join(c.worktreeRoot, backup, "stray.txt"), "utf8"), "left by a killed run\n");
+  assert.equal(readFileSync(join(c.worktreeRoot, backup, "src/run.js"), "utf8"), "half-done edit\n");
 });
 
 test("C7 a tirion failure discards the branch; the 2nd failure needs a human", async () => {
@@ -210,10 +220,55 @@ test("unreadable output, a hang, a missing binary and a bad base ref all fail cl
   assert.match(badRef.result.reason, /could not make a clean branch/);
 });
 
+test("external and active worktrees are preserved, even for the same run", () => {
+  const c = cfg("edit");
+  const { branch, worktree } = prepareCleanBranch(c, "F3", "run");
+  const other = { ...c, worktreeRoot: join(dirname(c.worktreeRoot), "trees-2") };
+  assert.throws(() => prepareCleanBranch(other, "F3", "run"), /external/);
+  assert.throws(() => discardBranch(other, branch, worktree, "run"), /unexpected/);
+  assert.throws(() => prepareCleanBranch(c, "F3", "run"), /active/);
+  assert.throws(() => discardBranch(c, branch, worktree, "other"), /ownership/);
+  assert.equal(execFileSync("git", ["-C", worktree, "branch", "--show-current"], { encoding: "utf8" }).trim(), branch);
+});
+
+test("an unowned branch, checkout, directory or symlink at the expected path is not disposable", () => {
+  const c = cfg("edit");
+  const branch = "fix/F3";
+  const worktree = join(c.worktreeRoot, "fix-F3");
+  const git = (...args: string[]) => execFileSync("git", ["-C", c.repoDir, ...args], { encoding: "utf8" });
+  git("branch", branch);
+  assert.throws(() => prepareCleanBranch(c, "F3", "run"), /unowned/);
+  git("worktree", "add", "-q", worktree, branch);
+  writeFileSync(join(worktree, "mine"), "do not lose");
+  assert.throws(() => prepareCleanBranch(c, "F3", "run"), /unowned/);
+  assert.throws(() => discardBranch(c, branch, worktree, "run"), /unowned/);
+  assert.equal(readFileSync(join(worktree, "mine"), "utf8"), "do not lose");
+  const folder = join(c.worktreeRoot, "fix-F4");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "mine"), "mine");
+  symlinkSync(folder, join(c.worktreeRoot, "fix-F5"));
+  for (const id of ["F4", "F5"]) assert.throws(() => prepareCleanBranch(c, id, "run"));
+  assert.equal(readFileSync(join(folder, "mine"), "utf8"), "mine");
+});
+
+test("discard refuses dirty, changed-tip and locked fixer checkouts", () => {
+  const c = cfg("edit");
+  const { branch, worktree } = prepareCleanBranch(c, "F3", "run");
+  const discard = () => discardBranch(c, branch, worktree, "run");
+  execFileSync("git", ["-C", c.repoDir, "worktree", "lock", worktree]);
+  assert.throws(discard, /locked/);
+  execFileSync("git", ["-C", c.repoDir, "worktree", "unlock", worktree]);
+  writeFileSync(join(worktree, "src/run.js"), "my work");
+  assert.throws(discard, /dirty/);
+  execFileSync("git", ["-C", worktree, "commit", "-qam", "user commit"]);
+  assert.throws(discard, /unexpected tip/);
+  assert.equal(readFileSync(join(worktree, "src/run.js"), "utf8"), "my work");
+});
+
 test("discardBranch removes the worktree and branch even when the folder is already gone", () => {
   const c = cfg("edit");
-  const { branch, worktree } = prepareCleanBranch(c, "F2");
+  const { branch, worktree } = prepareCleanBranch(c, "F2", "run");
   rmSync(worktree, { recursive: true, force: true });
-  discardBranch(c, branch, worktree);
+  discardBranch(c, branch, worktree, "run");
   assert.equal(execFileSync("git", ["-C", c.repoDir, "branch", "--list", branch], { encoding: "utf8" }).trim(), "");
 });

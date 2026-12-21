@@ -6,7 +6,8 @@
  *   api/ce/task                    analysis processing status (after the scanner uploads a report)
  *   api/issues/search              open VULNERABILITY issues, paged
  *   api/hotspots/search            security hotspots still TO_REVIEW, paged
- *   api/qualitygates/project_status quality gate of a branch
+ *   api/project_analyses/search    latest scratch analysis identity
+ *   api/qualitygates/project_status quality gate of a branch or a specific analysis
  *
  * Issue keys differ between branches, so issues are matched by rule + file (+ nearest line), never by key.
  */
@@ -124,6 +125,9 @@ export class SonarClient {
 
   async task(id: string): Promise<CeTask> {
     const t = obj((await this.#get("api/ce/task", { id })).task);
+    if (t.id !== id || (t.componentKey !== undefined && t.componentKey !== this.#projectKey)) {
+      throw new SonarError("task_failed", `api/ce/task did not return task ${id} for ${this.#projectKey}`);
+    }
     const status = t.status;
     if (status !== "PENDING" && status !== "IN_PROGRESS" && status !== "SUCCESS" && status !== "FAILED" && status !== "CANCELED") {
       throw new SonarError("api", `api/ce/task returned no known status for task ${id}`);
@@ -171,8 +175,20 @@ export class SonarClient {
     return [...v, ...h];
   }
 
-  async qualityGate(branch: string): Promise<QualityGate> {
-    const ps = obj((await this.#get("api/qualitygates/project_status", { projectKey: this.#projectKey, branch })).projectStatus);
+  /** Issue and hotspot searches are not addressable by analysis ID. Check main on both sides of the read. */
+  async assertLatestAnalysis(analysisId: string, commit: string): Promise<void> {
+    const { analyses } = await this.#get("api/project_analyses/search", { project: this.#projectKey, ps: 1 });
+    const latest = obj(Array.isArray(analyses) ? analyses[0] : null);
+    if (latest.key !== analysisId || latest.revision !== commit) {
+      // Untrusted external evidence blocks the audit; it does not prove the tested fix is bad.
+      throw new SonarError("task_failed", `cannot confirm latest analysis ${analysisId} for ${this.#projectKey} at ${commit}`);
+    }
+  }
+
+  /** An analysis ID pins the gate to one result; otherwise read the requested branch (null for main). */
+  async qualityGate(branch: string | null, analysisId?: string): Promise<QualityGate> {
+    const query = analysisId ? { analysisId } : { projectKey: this.#projectKey, branch };
+    const ps = obj((await this.#get("api/qualitygates/project_status", query)).projectStatus);
     const conditions = (Array.isArray(ps.conditions) ? ps.conditions : []).map((c): QualityGateCondition => {
       const o = obj(c);
       return {
@@ -185,10 +201,10 @@ export class SonarClient {
     return { status: gateStatus(ps.status), conditions };
   }
 
-  dashboardUrl(branch: string): string {
+  dashboardUrl(branch: string | null): string {
     const u = new URL(`${this.#cfg.hostUrl}/dashboard`);
     u.searchParams.set("id", this.#projectKey);
-    u.searchParams.set("branch", branch);
+    if (branch !== null) u.searchParams.set("branch", branch);
     return u.toString();
   }
 }

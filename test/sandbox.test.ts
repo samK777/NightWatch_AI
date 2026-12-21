@@ -92,11 +92,17 @@ test("a bad ref or a missing docker binary comes back as an error, never a throw
   assert.match(unsafe.error ?? "", /repo-relative/);
 });
 
-test("D9 no network: the container sees only the loopback interface", live, async () => {
-  const r = await runTestsInSandbox(gitRepo(), "main", cfg({ testCommand: "ls /sys/class/net" }));
+test("D9 no network: the container has no non-loopback IPv4 or IPv6 routes", live, async () => {
+  // procfs can report a zero file size even when routes are present. Read the actual entries.
+  const command = [
+    `awk 'NR > 1 && $1 != "lo" { exit 1 }' /proc/net/route`,
+    `(test ! -e /proc/net/ipv6_route || awk '$NF != "lo" { exit 1 }' /proc/net/ipv6_route)`,
+    "echo NO_NETWORK_ROUTES",
+  ].join(" && ");
+  const r = await runTestsInSandbox(gitRepo(), "main", cfg({ testCommand: command }));
   assert.equal(r.status, "completed", r.outputTail);
   assert.equal(r.exitCode, 0);
-  assert.equal(r.outputTail.trim(), "lo");
+  assert.equal(r.outputTail.trim(), "NO_NETWORK_ROUTES");
   assert.equal(leftoverContainers(), "");
 });
 

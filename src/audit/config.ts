@@ -7,7 +7,9 @@
  * and without GITHUB_TOKEN PRs are written locally as proposals (`prMode`). Malformed values are errors.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { resolveAllowedDir, resolveInside } from "../paths.ts";
 
 export class ConfigError extends Error {
   readonly key: string;
@@ -24,6 +26,7 @@ export const ENV_KEYS = [
   "SONAR_TOKEN",
   "SONAR_ORGANIZATION",
   "SONAR_PROJECT_KEY",
+  "SONAR_VERIFY_PROJECT_KEY",
   "SONAR_SCANNER",
   "SONAR_TASK_TIMEOUT_MS",
   "GITHUB_TOKEN",
@@ -50,6 +53,11 @@ export interface SonarConfig {
   token: string | null;
   organization: string | null;
   projectKey: string | null;
+  /**
+   * Scratch project whose main branch receives each fix's re-analysis, for plans that only report main-branch
+   * results (SonarQube Cloud Free). Null: fixes are analysed as branches of projectKey.
+   */
+  verifyProjectKey?: string | null;
   scanner: string;
   taskTimeoutMs: number;
 }
@@ -79,8 +87,10 @@ export interface AuditConfig {
  * A missing file is not an error.
  */
 export function loadDotEnv(path = ".env", env: NodeJS.ProcessEnv = process.env): string[] {
-  if (!existsSync(path)) return [];
-  const parsed = parseEnv(readFileSync(path, "utf8"));
+  // A command-line path: its folder must sit under the working directory or the temp folder.
+  const file = resolveInside(resolveAllowedDir(dirname(resolve(path))), basename(path));
+  if (!existsSync(file)) return [];
+  const parsed = parseEnv(readFileSync(file, "utf8"));
   const applied: string[] = [];
   for (const [key, value] of Object.entries(parsed)) {
     if (value === undefined) continue;
@@ -124,14 +134,24 @@ export function parseRepo(value: string): GitHubRepo {
   return { owner: m[1] as string, name: m[2] as string };
 }
 
+export function sameSonarProject(projectKey?: string | null, verifyKey?: string | null): boolean {
+  return !!verifyKey && verifyKey.trim() === projectKey?.trim();
+}
+
 export function loadAuditConfig(env: NodeJS.ProcessEnv = process.env): AuditConfig {
   const repo = opt(env, "GITHUB_REPO");
+  const projectKey = opt(env, "SONAR_PROJECT_KEY");
+  const verifyProjectKey = opt(env, "SONAR_VERIFY_PROJECT_KEY");
+  if (sameSonarProject(projectKey, verifyProjectKey)) {
+    throw new ConfigError("SONAR_VERIFY_PROJECT_KEY", "must differ from SONAR_PROJECT_KEY");
+  }
   return {
     sonar: {
       hostUrl: httpUrl(env, "SONAR_HOST_URL", DEFAULTS.SONAR_HOST_URL),
       token: opt(env, "SONAR_TOKEN"),
       organization: opt(env, "SONAR_ORGANIZATION"),
-      projectKey: opt(env, "SONAR_PROJECT_KEY"),
+      projectKey,
+      verifyProjectKey,
       scanner: opt(env, "SONAR_SCANNER") ?? DEFAULTS.SONAR_SCANNER,
       taskTimeoutMs: positiveInt(env, "SONAR_TASK_TIMEOUT_MS", DEFAULTS.SONAR_TASK_TIMEOUT_MS),
     },
@@ -172,7 +192,7 @@ export function describeConfig(cfg: AuditConfig): string {
   const missing = missingForLiveSonar(cfg);
   const sonar =
     missing.length === 0
-      ? `sonar: live (${cfg.sonar.projectKey} on ${cfg.sonar.hostUrl})`
+      ? `sonar: live (${cfg.sonar.projectKey}${cfg.sonar.verifyProjectKey ? `, fixes verified in ${cfg.sonar.verifyProjectKey}` : ""} on ${cfg.sonar.hostUrl})`
       : `sonar: not configured (missing ${missing.join(", ")})`;
   const repo = cfg.github.repo ? `${cfg.github.repo.owner}/${cfg.github.repo.name}` : null;
   const prs =

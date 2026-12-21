@@ -107,6 +107,12 @@ test("C2 secrets are redacted before they are written: env values and token patt
   assert.match(e.result, /short abc stays; task-list stays; \/usr\/bin stays/);
 });
 
+test("the public SonarCloud project key is not treated as a secret; other *_KEY values still are", () => {
+  const env = { SONAR_PROJECT_KEY: "ujj14kal_nightwatch-target", MODEL_API_KEY: "model-key-value-123" };
+  assert.deepEqual(secretValues(env), ["model-key-value-123"]);
+  assert.equal(redact("project ujj14kal_nightwatch-target key model-key-value-123", env), `project ujj14kal_nightwatch-target key ${REDACTED}`);
+});
+
 test("redact() and secretValues() work on their own", () => {
   assert.deepEqual(secretValues({ A_TOKEN: "12345678", B_KEY: "1234567", C_secret: "abcdefghij", NAME: "longervalue" }), ["abcdefghij", "12345678"]);
   assert.equal(redact("x ghp_abc123 y", {}), `x ${REDACTED} y`);

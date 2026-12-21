@@ -6,7 +6,13 @@ Autonomous multi-agent AI security system that discovers, validates and remediat
 ```sh
 npm ci
 cp .env.example .env   # SonarQube and (optional) GitHub settings, see docs/auditing.md
-npm run night-shift -- --findings findings.json --run-id my-night --target .e2e/target
+# one pass over a findings file, or over the live SonarCloud queue:
+npm run night-shift -- --findings findings.json --run-id my-night --target .e2e/target --image nightwatch-target-deps
+npm run night-shift -- --from-sonar <projectKey> --target .e2e/target --image nightwatch-target-deps
+# unattended night: poll SonarCloud every 10 min for 6 hours, heartbeat in .night-shift/heartbeat.json
+npm run night-shift -- --from-sonar <projectKey> --loop --max-hours 6 --target .e2e/target --image nightwatch-target-deps
+# just look at the live queue (no token needed for a public project):
+npm run night-shift -- --from-sonar <projectKey> --hunt-only
 ```
 
 One command runs everything: the Omega coordinator (`src/omega.ts`) takes each finding through Validation &
@@ -14,10 +20,34 @@ Remediation, the Auditor (SonarQube re-analysis), the PR step (a **draft** PR on
 proposal in `NIGHTWATCH_PROPOSALS_DIR` without a token; never a merge) and rewrites the Morning Report
 (`reports/<run_id>.md`) after every finding and at the end. Its first line reads
 `Closed X of Y findings. Z need you.` (X: PRs ready for review, Y: findings in the run, Z: `needs_human`).
-`findings.json` holds FindingRecords (`src/contracts.ts`): a JSON array or `{ "findings": [...] }`. The Sonar
-Hunter does not exist yet, so findings come from this file. A failing PR or report step is logged and the
-loop goes on. After a crash, run the same command again: every finding resumes from its saved state.
-Other flags (sandbox image, test command, entry points, fixer, folders) are listed in `scripts/night-shift.ts`.
+Findings come from `--findings <file>` (a JSON array of FindingRecords or raw Sonar issues/hotspots) or live from
+SonarCloud with `--from-sonar <projectKey>` (or `SONAR_PROJECT_KEY`): the Hunter (`src/hunter.ts`) fetches open
+vulnerabilities and `TO_REVIEW` hotspots, all pages, retries transient API errors with capped backoff, sorts them by
+severity then ease of fix, and saves the queue to `<state>/sonar-queue.json` before any fixing
+([live run](evidence/hunter-live.txt)). `--loop` keeps polling (`--poll-interval-ms`, default 10 min; `--max-hours`),
+never stops on an empty queue, and writes a heartbeat (`--heartbeat` / `NW_HEARTBEAT_FILE`, every 30 s) for a
+supervisor; the run id comes from `--run-id` / `NW_RUN_ID`. SIGTERM/SIGINT writes the report and exits 0. A failing
+finding, poll, PR or report step is logged and the loop goes on. After a crash, run the same command again: every
+finding resumes from its saved state. `--dry-run` converts and checks settings without running anything. Every
+flag and variable: [docs/night-shift.md](docs/night-shift.md); the API calls and their documentation:
+[docs/integrations.md](docs/integrations.md#sonarqube-cloud-web-api-the-hunter).
+
+## Unattended runs: supervisor and watchdog
+
+```sh
+npm run supervise -- -- --loop --from-sonar <project-key>
+```
+
+The supervisor (`src/supervisor.ts`) starts the runner and restarts it within 5 s after any exit. Rapid
+crash loops back off, up to 30 s. If the heartbeat goes 10 minutes without an update, it kills and
+restarts the runner. A finding in flight at more than 3 crashes in a row goes to `needs_human`. On a
+Mac it keeps the machine awake with `caffeinate`. SIGTERM or Ctrl-C stops everything cleanly. SIGHUP
+is ignored. Restarts are logged to `runs/`, counted in `<stateDir>/supervisor.json` and shown in the
+Morning Report as process restarts survived.
+To start at boot, run `scripts/install-launchd.sh -- -- --loop --from-sonar <project-key>`. Use
+`--print` for a dry run. Remove it with `scripts/uninstall-launchd.sh`. To keep the Mac awake all night,
+the human can run `sudo pmset -a disablesleep 1` (undo: `sudo pmset -a disablesleep 0`). Details are in
+[docs/supervisor.md](docs/supervisor.md).
 
 ## Validation & Remediation (owner: Ujjwal)
 
@@ -52,7 +82,7 @@ FindingRecords built by hand from the target's README, not live imports from [Pr
 `--fixer standin-break-test` and `--fixer standin-edit-test` swap Tirion for a scripted **stand-in**
 (`scripts/standin-fixer.mjs`), used only to show that the regression check and the guard rails work.
 The script prints the returned result and writes `runs/<run_id>.jsonl` and `runs/night-shift.log`.
-Workflow state goes in `.e2e/state`.
+This standalone `scripts/e2e.ts` harness uses `.e2e/state`. The night-shift runner and supervisor share `.nightwatch/state` by default.
 
 ### Hard rules
 
@@ -115,3 +145,10 @@ never rerun against a clone whose existing fix branch you want to keep.
 - [evidence/d9-sandbox.txt](evidence/d9-sandbox.txt): sandbox isolation (no network, timeout kill,
   host repo untouched).
 - Run logs: [runs/](runs/).
+
+## Night shift ingestion (owner: Samriddhi)
+
+The runner's ingestion, settings checks, redaction and run summaries (`src/ingest.ts`, `src/nightshift.ts`) come from
+Samriddhi's #16; the run itself is the one command at the top of this file. Mapping rules, settings and restart
+behaviour: [docs/night-shift.md](docs/night-shift.md); the coordinator: [docs/omega.md](docs/omega.md). Required:
+`NIGHTWATCH_TARGET_REPO`, `NIGHTWATCH_SANDBOX_IMAGE`, and the SonarCloud variables in `.env.example`.

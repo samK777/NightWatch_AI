@@ -10,8 +10,40 @@
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 
+export const DEFAULT_STATE_DIR = ".nightwatch/state";
+
+/**
+ * Absolute path of an executable: `command` itself when it contains a slash, else the first match in the
+ * absolute directories of `env.PATH`. Null when nothing executable is found.
+ */
+export function findExecutable(command: string, env: NodeJS.ProcessEnv): string | null {
+  const ok = (p: string): boolean => {
+    try {
+      accessSync(p, constants.X_OK);
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (command.includes("/") || isAbsolute(command)) return ok(command) ? command : null;
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (dir && isAbsolute(dir) && ok(join(dir, command))) return join(dir, command);
+  }
+  return null;
+}
+
+/** CLI input may select a trusted Tirion, never supply a path to probe or execute. */
+export function resolveTirion(requested: string, env: NodeJS.ProcessEnv): string | null {
+  const configured = env.NIGHTWATCH_TIRION_BIN?.trim();
+  if (configured && configured !== "tirion") {
+    if (!isAbsolute(configured) || requested !== configured) return null;
+    return findExecutable(configured, env);
+  }
+  const installed = findExecutable("tirion", env);
+  return requested === "tirion" || requested === installed ? installed : null;
+}
 /** Characters allowed in an id used as (part of) a file name. */
 const SAFE_ID_RE = /^[A-Za-z0-9._-]+$/;
 const UNSAFE_ID_CHARS_RE = /[^A-Za-z0-9._-]+/g;

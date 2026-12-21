@@ -1,0 +1,25 @@
+# Readiness checks, 20 December 2026
+
+**One live finding delivered. The six-hour run is still outstanding.** Neither 30-minute check is the six-hour run.
+
+- [Live delivery](d1-live-verify-3.txt): after the earlier blocked attempts, the S4790 finding passed Docker regression and the separate Sonar verification project. NightWatch opened [target draft PR #1](https://github.com/ujj14kal/nightwatch-target/pull/1). This is evidence for that single run, not for subsequent hardening changes.
+
+- `hunter-live.txt`: public Project A queue, nine issues. `d1-live-stages.txt` selects timestamp, run ID, agent, action, result prefix and token/cost columns from `d1-live-3`. Real Tirion, Docker (15 passing on each revision) and guard passed. The scanner refused analysis. No target PR was opened. Private raw scanner logs stay local.
+- `d13-recovery.txt`: failed timing experiment. The test watchdog was set to 4.5 seconds, shorter than the normal 30-second heartbeat. Four restarts occurred, not the expected one. Do not use this threshold in production. The default is 10 minutes. `d13-watchdog75.txt`: with a 75-second test threshold, a paused empty-queue runner produced exactly one watchdog restart, a new heartbeat after 77.443 seconds and one restart in the report. The supervisor exited cleanly. This does not prove mid-fix recovery.
+- `d17-supervised-regression.txt`: synthetic input, scripted fixer and real Docker. Two rejected patches, escalation, 30 polls, graceful stop by external timer. The maximum recorded heartbeat gap was **300.042 s**, outside the five-minute requirement. The runner now targets three minutes to leave scheduling headroom.
+- `../runs/d17-idle.jsonl`: follow-up **empty queue**, no model calls, no live scanner or GitHub, `--loop --max-hours 0.502` under the supervisor. 31 polls, 1,807.281 seconds from first to last event, 12 heartbeat records, maximum adjacent gap 180.033 seconds, zero restarts. Supervisor stopped on its own. The report began `Closed 0 of 0 findings. 0 need you.`
+
+## Recovery and startup follow-up
+
+- `d6-resume1.txt` and `d6-resume2.txt`: isolated clones, cached Project A finding, real Tirion and Docker. The runner was killed after confirming an active Tirion descendant during fixing. New heartbeats arrived after 2.409 s in the first drill and 2.639 s and 3.436 s in the second. Each run validated once, resumed at step 2 and passed all 15 tests on both revisions. The reports counted one and two restarts respectively. Audit credentials were deliberately omitted, so both ended at `needs_human`, not PR delivery. These checks do not establish that detached workers always exit with the runner.
+- Completed fixer handoffs recorded 57,223 input / 468 output tokens and cost 0.124592 for `resume1`, and 57,951 / 497 and 0.077 for `resume2`. Interrupted workers may incur additional unreported usage.
+- `launchd-standin.json`: actual launchd bootstrap of the generated plist with `test/fixtures/supervisor-child.mjs` in heartbeat mode and `--loop --max-hours 0.003`. One start, zero restarts, clean deadline exit. The temporary job was unloaded and its absence checked. No permanent login item was installed. This was not a reboot or a live credential test.
+
+## Before a live run
+
+1. Use a stable checkout with Node 22.18+, dependencies, a fresh `.e2e/target` clone and `nightwatch-target-deps` in the active Docker context. Verify Tirion works headlessly under the intended user, with spending capped. Set `NIGHTWATCH_TIRION_BIN` to an absolute executable available outside this session.
+2. In the ignored `.env`, set `SONAR_PROJECT_KEY=ujj14kal_nightwatch-target`, `SONAR_ORGANIZATION=ujj14kal`, and `GITHUB_REPO=ujj14kal/nightwatch-target`. Use fresh tokens: Project A Execute Analysis, and target-only contents and pull-request write. Do not put secrets in launch arguments or a plist.
+3. First run one finding with `GITHUB_REPO=ujj14kal/nightwatch-target npm run night-shift -- --from-sonar ujj14kal_nightwatch-target --max-findings 1 --run-id preflight-1 --state .nightwatch/preflight-1 --target .e2e/target --image nightwatch-target-deps --entry-point src/server.js --prepare-command 'ln -s /app/node_modules node_modules' --junit-path junit.xml`. Do not use `--allow-blocked-audit`. Verify the branch scan, gate, draft PR URL and report before continuing. Preserve any blocked branch for review. Use a separate clone and state for fault injection.
+4. Only after live delivery succeeds, configure a production login agent with `--loop --max-hours 6`. The supervisor and runner share `.nightwatch/state` by default. If overriding it, pass `--state` explicitly to the runner so the supervisor sees it before the runner loads `.env`. A LaunchAgent starts at login, not before login. Keep the laptop powered, lid open and Docker available. See [supervisor](../docs/supervisor.md). Use a stable run ID and state directory across restarts. A new run requires a fresh ID and isolated state.
+
+Do not start an overnight run while the scan or draft delivery is unverified. A valid token or successful public read alone is insufficient.

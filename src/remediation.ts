@@ -286,7 +286,7 @@ interface Ctx {
   restarts: number;
 }
 
-function defaultDeps(opts: RemediationOptions): RemediationDeps {
+function defaultDeps(opts: RemediationOptions, runId: string): RemediationDeps {
   const fixer = (): FixerConfig => {
     if (!opts.fixer) throw new Error("no target repo configured (options.fixer)");
     return opts.fixer;
@@ -308,7 +308,7 @@ function defaultDeps(opts: RemediationOptions): RemediationDeps {
     },
     discard: (fixed) => {
       const cfg = fixer();
-      discardBranch(cfg, fixed.branch, fixed.worktree ?? join(cfg.worktreeRoot, fixed.branch.replace("/", "-")));
+      discardBranch(cfg, fixed.branch, fixed.worktree ?? join(cfg.worktreeRoot, fixed.branch.replace("/", "-")), runId);
     },
     now: () => new Date(),
   };
@@ -641,7 +641,7 @@ function finish(ctx: Ctx, out: AgentWorkflowRunOutput): RemediationResult {
 }
 
 function contextFor(opts: RemediationOptions, runId: string, findingId: string, restarts: number): Ctx {
-  const deps: RemediationDeps = { ...defaultDeps(opts), ...opts.deps };
+  const deps: RemediationDeps = { ...defaultDeps(opts, runId), ...opts.deps };
   const log = new RunLog({ dir: opts.runsDir ?? "runs", runId, now: () => deps.now(), env: opts.env });
   return { runId, findingId, stateDir: opts.stateDir, deps, log, restarts };
 }
