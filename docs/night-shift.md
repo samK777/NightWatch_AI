@@ -52,6 +52,7 @@ documentation for each parameter is quoted in [integrations.md](integrations.md#
 | `--state` | `NIGHTWATCH_STATE_DIR` | `.nightwatch/state` | Omega checkpoints, finding state, audit records, `sonar-queue.json`. Keep it between runs: that is the crash recovery. |
 | `--runs` | `NIGHTWATCH_RUNS_DIR` | `runs` | Run logs and `night-shift-<run_id>.summary.json`. |
 | `--out` | `NIGHTWATCH_REPORTS_DIR` | `reports` | Morning Report folder (under the working directory). |
+| | `NIGHTWATCH_DESKTOP_DIR` | your Desktop | When a run ends, the report is also copied here as `NightWatch Report <run_id>.md` (Windows, macOS, Linux; `src/desktop.ts`). `off` disables it. Without a Desktop folder the copy is skipped with a message. |
 | `--run-id` | `NW_RUN_ID` | generated `night-<time>` | The run's id: every finding, log line and the report use it. |
 | `--fixer` | | `tirion` | `standin-break-test` / `standin-edit-test` swap Tirion for the scripted stand-in (demos of the regression check and guard rails only). |
 | `--image` | `NIGHTWATCH_SANDBOX_IMAGE` | **required** | Docker image holding the target's dependencies. |

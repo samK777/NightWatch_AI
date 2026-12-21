@@ -24,6 +24,7 @@ import { describeConfig, loadAuditConfig, loadDotEnv } from "../src/audit/config
 import { checkSonarAccess } from "../src/audit/preflight.ts";
 import { writeReport } from "../src/audit/reporter.ts";
 import type { FindingRecord } from "../src/contracts.ts";
+import { copyReportToDesktop } from "../src/desktop.ts";
 import type { HuntResult } from "../src/hunter.ts";
 import { assertUsableHunt, DEFAULT_SONAR_HOST, formatHunt, hunt, isProjectKey, writeQueue } from "../src/hunter.ts";
 import { ingestRecords, readFindingsFile } from "../src/ingest.ts";
@@ -207,9 +208,15 @@ async function main(): Promise<number> {
     runsDir,
     env: process.env,
   });
+  const announceReport = (markdownPath: string): void => {
+    say(`Morning Report: ${markdownPath}`);
+    const copy = copyReportToDesktop(markdownPath, runId);
+    if ("path" in copy) say(`Desktop copy: ${copy.path}`);
+    else warn(`Desktop copy skipped: ${copy.skipped}`);
+  };
   const finalReport = (): void => {
     const r = writeReport({ stateDir: opts.stateDir, runsDir, runId, reportsDir, root: process.cwd(), env: process.env });
-    say(`Morning Report: ${r.markdownPath}`);
+    announceReport(r.markdownPath);
   };
 
   // SIGTERM / SIGINT: stop polling; give the finding in flight a short grace period, then write the report and exit 0.
@@ -282,7 +289,7 @@ async function main(): Promise<number> {
     printReport(report, runsDir);
     if (report.omega.report) {
       say(report.omega.report.headline);
-      say(`Morning Report: ${report.omega.report.markdown_path}`);
+      announceReport(report.omega.report.markdown_path);
     } else {
       warn(`Morning Report not written: ${report.omega.report_error ?? "unknown error"}`);
       return stop.signal.aborted ? 0 : 1;
