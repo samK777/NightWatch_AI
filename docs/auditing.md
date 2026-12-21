@@ -38,6 +38,10 @@ Run: `node --test "test/audit/*.test.ts"` and `npm run typecheck`.
 4. Reads `report-task.txt` and polls `api/ce/task` until SonarQube has processed the analysis.
 5. Compares the branch with the main branch (`api/issues/search` for open vulnerabilities,
    `api/hotspots/search` for hotspots still `TO_REVIEW`) and reads `api/qualitygates/project_status`.
+6. With `SONAR_VERIFY_PROJECT_KEY` and a gate that is not `OK`, scans the commit before the fix under its own
+   project version. Otherwise the rejected fix's issues stay "new" in the verify project and fail the gate for
+   every later fix. The verify project's new code definition must be "Previous version". The verdict on the
+   rejected fix does not change.
 
 It returns `SonarEvidence`; `sonarFailures(evidence)` in `src/audit/sonar.ts` lists why it fails the audit
 (empty when SonarQube confirms the fix):

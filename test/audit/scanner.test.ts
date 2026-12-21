@@ -265,6 +265,35 @@ test("a scratch queue holds through the final check, releases on interference an
   assert.equal(calls.length, 1);
 });
 
+test("a failed gate resets the scratch baseline to the code before the fix, without changing the verdict", async () => {
+  const { repo, commit } = makeRepo();
+  const input = { repoDir: repo, finding: FINDING, branch: "fix/F1", commit };
+  const gate = (status: string) => ({ json: { projectStatus: { status, conditions: [] } } });
+  const run = async (status: string, scanner: (calls: ScanCall[]) => RunCommand) => {
+    const calls: ScanCall[] = [];
+    const http = scratchHttp(commit).on("GET", "/api/qualitygates/project_status", gate(status));
+    const evidence = await reanalyze(input, scratch, { fetch: http.fetch, run: scanner(calls), sleep: async () => {} });
+    assert.equal(git(repo, "worktree", "list").split("\n").length, 1, "every checkout is removed");
+    return { calls, evidence };
+  };
+
+  const ok = await run("OK", (c) => fakeScanner({}, c));
+  assert.equal(ok.calls.length, 1, "a passing fix needs no reset");
+
+  const bad = await run("ERROR", (c) => fakeScanner({}, c));
+  assert.equal(bad.evidence.quality_gate, "ERROR");
+  assert.equal(bad.evidence.commit, commit);
+  assert.equal(bad.calls.length, 2);
+  assert.equal(arg(bad.calls[0]!.args, "sonar.projectVersion"), undefined);
+  assert.equal(arg(bad.calls[1]!.args, "sonar.projectVersion"), `nightwatch-baseline-${commit.slice(0, 12)}`);
+  assert.equal(arg(bad.calls[1]!.args, "sonar.projectKey"), "verify");
+  assert.equal(bad.calls[1]!.fileAtScan, "const x = 1;\nexec(userInput);\n", "the code before the fix");
+
+  const failedReset = await run("ERROR", (c) => (cmd, args, o) => fakeScanner(c.length === 0 ? {} : { code: 2 }, c)(cmd, args, o));
+  assert.equal(failedReset.calls.length, 2);
+  assert.equal(failedReset.evidence.quality_gate, "ERROR", "a failed reset keeps the original verdict");
+});
+
 test("reanalyze reports a finding Sonar still flags and a failing gate", async () => {
   const { repo, commit } = makeRepo();
   const branchIssues = [{ key: "N", rule: FINDING.rule, component: `${PROJECT}:src/greet.js`, line: 2, type: "VULNERABILITY", status: "OPEN", message: "m" }];
