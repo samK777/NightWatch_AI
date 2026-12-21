@@ -22,7 +22,8 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { describeConfig, loadAuditConfig, loadDotEnv } from "../src/audit/config.ts";
 import { checkSonarAccess } from "../src/audit/preflight.ts";
-import { writeReport } from "../src/audit/reporter.ts";
+import { writeReport, type MorningReport } from "../src/audit/reporter.ts";
+import { readFileSync as readReportFile } from "node:fs";
 import type { FindingRecord } from "../src/contracts.ts";
 import { copyReportToDesktop } from "../src/desktop.ts";
 import type { HuntResult } from "../src/hunter.ts";
@@ -208,15 +209,26 @@ async function main(): Promise<number> {
     runsDir,
     env: process.env,
   });
-  const announceReport = (markdownPath: string): void => {
+  const announceReport = async (markdownPath: string, report?: MorningReport): Promise<void> => {
     say(`Morning Report: ${markdownPath}`);
     const copy = copyReportToDesktop(markdownPath, runId);
     if ("path" in copy) say(`Desktop copy: ${copy.path}`);
     else warn(`Desktop copy skipped: ${copy.skipped}`);
+    try {
+      const { writePdf } = await import("../src/audit/report-pdf.ts");
+      const data = report ?? JSON.parse(readReportFile(markdownPath.slice(0, -3) + ".json", "utf8"));
+      const pdf = await writePdf(data, opts.stateDir, runsDir, markdownPath);
+      say(`Morning Report PDF: ${pdf}`);
+      const desktop = copyReportToDesktop(pdf, runId);
+      if ("path" in desktop) say(`Desktop PDF: ${desktop.path}`);
+      else warn(`Desktop PDF skipped: ${desktop.skipped}`);
+    } catch (err) {
+      warn(`PDF unavailable; Markdown and JSON retained: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
-  const finalReport = (): void => {
+  const finalReport = async (): Promise<void> => {
     const r = writeReport({ stateDir: opts.stateDir, runsDir, runId, reportsDir, root: process.cwd(), env: process.env });
-    announceReport(r.markdownPath);
+    await announceReport(r.markdownPath, r.report);
   };
 
   // SIGTERM / SIGINT: stop polling; give the finding in flight a short grace period, then write the report and exit 0.
@@ -225,9 +237,9 @@ async function main(): Promise<number> {
     if (stop.signal.aborted) return;
     say(`# ${sig}: stopping; the next start resumes from the saved state`);
     stop.abort();
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        finalReport();
+        await finalReport();
       } catch (err) {
         warn(`Morning Report not written: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -280,7 +292,7 @@ async function main(): Promise<number> {
 
     const all = await poll();
     if (stop.signal.aborted) {
-      finalReport();
+      await finalReport();
       return 0;
     }
     const records = capFindings(all, maxFindings);
@@ -289,7 +301,7 @@ async function main(): Promise<number> {
     printReport(report, runsDir);
     if (report.omega.report) {
       say(report.omega.report.headline);
-      announceReport(report.omega.report.markdown_path);
+      await announceReport(report.omega.report.markdown_path);
     } else {
       warn(`Morning Report not written: ${report.omega.report_error ?? "unknown error"}`);
       return stop.signal.aborted ? 0 : 1;

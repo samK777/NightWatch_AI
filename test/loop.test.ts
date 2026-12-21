@@ -259,6 +259,9 @@ test("CLI --loop: keeps polling an empty findings file with a heartbeat; SIGTERM
   assert.match(out, /SIGTERM: stopping/);
   assert.match(out, /Morning Report: .*night-loop\.md/);
   assert.ok(existsSync(join(cwd, "reports", "night-loop.md")), "report written on SIGTERM");
+  const pdf = readFileSync(join(cwd, "NightWatch Report night-loop.pdf"));
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  assert.deepEqual(pdf, readFileSync(join(cwd, "reports", "night-loop.pdf")));
   assert.equal(readFileSync(join(cwd, "NightWatch Report night-loop.md"), "utf8"), readFileSync(join(cwd, "reports", "night-loop.md"), "utf8"));
   const hb = JSON.parse(readFileSync(hbPath, "utf8")) as { run_id: string; pid: number };
   assert.equal(hb.run_id, "night-loop", "run id from NW_RUN_ID, heartbeat path from NW_HEARTBEAT_FILE");

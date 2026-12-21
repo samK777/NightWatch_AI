@@ -59,15 +59,15 @@ export function desktopCandidates(o: DesktopLookup = {}): string[] {
 
 export type DesktopCopy = { path: string } | { skipped: string };
 
-/** Copies the report as "NightWatch Report <run id>.md", replacing this run's earlier copy. Never throws. */
-export function copyReportToDesktop(markdownPath: string, runId: string, o: DesktopLookup = {}): DesktopCopy {
+/** Copies the report as "NightWatch Report <run id>.md" or ".pdf", replacing this run's earlier copy. Never throws. */
+export function copyReportToDesktop(reportPath: string, runId: string, o: DesktopLookup = {}): DesktopCopy {
   try {
     const override = (o.env ?? process.env).NIGHTWATCH_DESKTOP_DIR?.trim();
     if (override?.toLowerCase() === "off") return { skipped: "turned off" };
     const dir = (override ? [override] : desktopCandidates(o)).find(isDirectory);
     if (!dir) return { skipped: override ? `${override} is not a folder` : "no Desktop folder on this machine" };
-    const path = join(dir, `NightWatch Report ${runId.replace(/[^A-Za-z0-9._-]+/g, "-")}.md`);
-    copyFileSync(markdownPath, path);
+    const path = join(dir, `NightWatch Report ${runId.replace(/[^A-Za-z0-9._-]+/g, "-")}.${reportPath.endsWith(".pdf") ? "pdf" : "md"}`);
+    copyFileSync(reportPath, path);
     return { path };
   } catch (err) {
     return { skipped: err instanceof Error ? err.message : String(err) };

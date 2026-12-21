@@ -35,5 +35,11 @@ try {
   process.exit(2);
 }
 const { report, markdownPath } = out;
+try {
+  const { writePdf } = await import("../src/audit/report-pdf.ts");
+  console.log(`Morning Report PDF: ${await writePdf(report, values.state!, values.runs!, markdownPath)}`);
+} catch (err) {
+  console.warn(`PDF unavailable; Markdown and JSON retained: ${err instanceof Error ? err.message : String(err)}`);
+}
 const c = report.counts;
 console.log(`${markdownPath}: ${c.total} findings, ${c.pr_opened} PRs ready, ${c.needs_human} need a human, ${c.unfinished} unfinished`);
