@@ -112,6 +112,16 @@ test("every unsafe or incomplete setting is reported together and no options are
   }
 });
 
+test("a GitHub token without a repository warns that no pull requests will be opened", () => {
+  const { cwd, env } = world();
+  const warnings = (over: NodeJS.ProcessEnv) => resolveNightShiftConfig({}, { ...env, ...over }, cwd).warnings;
+  const token = { GITHUB_TOKEN: "not-a-real-token" };
+  assert.deepEqual(warnings({}), []);
+  assert.deepEqual(warnings({ ...token, GITHUB_REPO: "o/r" }), []);
+  assert.match(warnings(token).join("\n"), /GITHUB_REPO is not: no pull requests will be opened/);
+  assert.doesNotMatch(warnings(token).join("\n"), /not-a-real-token/);
+});
+
 test("capFindings keeps the first N in queue order, or everything without a limit", () => {
   assert.deepEqual(capFindings(["a", "b", "c"], 1), ["a"]);
   assert.deepEqual(capFindings(["a", "b"], 5), ["a", "b"]);
