@@ -20,6 +20,7 @@ import { CommandSubagentRunner, LocalSandbox, createShellSubagentProfile } from 
 import type { SubagentRunResult } from "@future-agi/omega-core";
 import type { FindingRecord, FindingStatus, ResultRecord } from "./contracts.ts";
 import { MAX_ATTEMPTS, fixBranchName } from "./contracts.ts";
+import { DOCKERFILE, dockerfileFixAdvice } from "./dockerfile.ts";
 import { checkGitCommand } from "./guardrails.ts";
 import { gitBin, resolveInside, safeEnv } from "./paths.ts";
 
@@ -103,6 +104,7 @@ export function buildFixPrompt(f: FindingRecord): string {
     "- Never write exploit, payload or proof-of-concept code.",
     "- Do not run git; the crew commits your change.",
     "- Dependencies are not installed in this worktree, so do not run the test suite, import the app, or install packages: a missing package there is expected, not a failure of your change. The crew runs the full test suite in an isolated container, before and after your change, once you finish. A syntax check such as `node --check <file>` is fine.",
+    ...(f.file === DOCKERFILE ? dockerfileFixAdvice(f.rule) : []),
     "- If the finding cannot be fixed safely within these rules, change nothing and say why.",
     "",
     "Finish with one line: what you changed and why.",

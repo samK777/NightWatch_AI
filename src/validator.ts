@@ -10,10 +10,14 @@
  *   2. Is the flagged file reachable from an entry point? -> otherwise needs_human
  *   3. Is the flagged code dead (an unreferenced, unexported function)? -> low_risk_skip(reason)
  *   Anything uncertain (missing file, unsupported language, no entry points) -> needs_human.
+ *
+ * The repository's main Dockerfile has no import graph: it is confirmed when the flagged line holds an
+ * instruction one of the supported rules can be fixed in (src/dockerfile.ts).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import type { FindingRecord, FindingStatus, ResultRecord, Verdict } from "./contracts.ts";
+import { DOCKERFILE, unsupportedDockerfile } from "./dockerfile.ts";
 
 export interface ValidatorConfig {
   /** Repo-relative entry files, e.g. ["src/server.js"]. When empty, package.json main/bin are used. */
@@ -300,6 +304,11 @@ export function validateFinding(root: string, finding: FindingRecord, config: Va
 
   if (!isFile(root, finding.file)) {
     return { verdict: "needs_human", reason: "flagged file not found on main", evidence: [finding.file] };
+  }
+  if (finding.file === DOCKERFILE) {
+    const problem = unsupportedDockerfile(readFileSync(posix.join(root, DOCKERFILE), "utf8"), finding);
+    if (problem) return { verdict: "needs_human", reason: problem, evidence: [DOCKERFILE] };
+    return { verdict: "confirmed", reason: "flagged instruction is in the repository's main Dockerfile", evidence: [`${DOCKERFILE}:${finding.line_range.start}`] };
   }
   if (!JS_EXTS.includes(posix.extname(finding.file))) {
     return {

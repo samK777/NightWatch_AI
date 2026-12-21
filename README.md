@@ -64,6 +64,21 @@ readable line in `runs/night-shift.log`.
 | 3 of 4 | Sandbox + regression (`src/sandbox.ts`, `src/regression.ts`) | Runs the target's one test command on **BASE** (main) and on **BRANCH** (`fix/<id>`). A test that passes on BASE and fails, is skipped or goes missing on BRANCH is a FAIL. So is a timeout or sandbox error. | Docker: `git archive` copy streamed into the container (no host mounts, removed afterwards), `--network none`, `--cpus`, `--memory`, `--pids-limit`, `--cap-drop ALL`, `no-new-privileges`, `--pull never`, hard timeout with `docker kill` |
 | 4 of 4 | Guard rails (`src/guardrails.ts`) | Checks the diff: the fix may touch only the flagged file (manifests only for a version bump). It may not touch tests, test skips, suppression comments (NOSONAR, eslint-disable, ...) or analysis, quality-gate or CI config. Every crew git command is checked too: no merge, no force-push, no push except `fix/<id>`. | In the crew's process |
 
+**Dockerfile findings** (`src/dockerfile.ts`) take the same four steps with stricter checks. Only the root,
+single-stage `Dockerfile` and three rules are supported; everything else goes to `needs_human`.
+
+| Rule | The only change allowed |
+|---|---|
+| `docker:S6471` runs as root | Add a non-root `USER`, and `chown` of the working directory if needed |
+| `docker:S6505` install scripts | Add `--ignore-scripts` to the flagged `RUN` |
+| `docker:S6470` broad `COPY` | Replace it with `COPY` of named project paths |
+
+The existing test image would not show whether an edited Dockerfile works, so step 3 builds one image from BASE
+and one from BRANCH and runs the tests inside each: offline, in the image's working directory and as its
+user. `--image` and `--prepare-command` are not used here. A build runs the file's commands **with network
+access**, so the guard rails run before it as well as in step 4. The build sees tracked files only, gets none of
+the crew's tokens and stops after 10 minutes. Built images are removed; Docker's build cache is kept.
+
 If a fix, test or guard step fails, the branch and its worktree are discarded and the finding is marked
 `discarded`. On the second failure (`MAX_ATTEMPTS = 2`), it goes to `needs_human`.
 
