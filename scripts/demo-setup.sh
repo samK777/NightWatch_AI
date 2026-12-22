@@ -68,7 +68,12 @@ fi
 node_ok || fail "Node 22.18 or newer is needed (have $(node -v 2>/dev/null))"
 
 say "2/5 GitHub sign-in"
-gh auth status >/dev/null 2>&1 || gh auth login -h github.com -p https -w || fail "GitHub sign-in failed"
+if ! gh auth status >/dev/null 2>&1; then
+  echo "Your browser will open GitHub. Copy the one-time code shown below, paste it there and click Authorize."
+  echo "No GitHub token is needed: NightWatch uses this sign-in."
+  gh auth login -h github.com -p https -w || fail "GitHub sign-in failed"
+fi
+echo "Signed in to GitHub as $(gh api user --jq .login)."
 gh api repos/ujj14kal/nightwatch-target --jq '.permissions.push' 2>/dev/null | grep -q true \
   || fail "Your GitHub account can't push to ujj14kal/nightwatch-target yet. Accept the collaborator invite first."
 
@@ -82,11 +87,41 @@ fi
 cd "$DIR" || exit 1
 npm ci --ignore-scripts --no-audit --no-fund >/dev/null || fail "npm ci failed"
 
-say "4/5 Settings (.env)"
+# Checks a SonarCloud token without putting it on the command line.
+sonar_get() { # $1 token, $2 API path
+  printf 'user = "%s:"\n' "$1" | curl --proto '=https' --tlsv1.2 -fsS -K - "https://sonarcloud.io/api/$2" 2>/dev/null
+}
+
+say "4/5 SonarCloud token"
 if [[ ! -f .env ]]; then
-  printf 'Paste your SonarCloud token (sonarcloud.io > My Account > Security), then Enter: '
-  read -rs SONAR; echo
-  [[ -n "$SONAR" ]] || fail "No token entered"
+  TOKEN_PAGE=https://sonarcloud.io/account/security
+  cat <<EOF
+NightWatch needs a SonarCloud token to check each fix. To make one:
+  1. A browser tab is opening $TOKEN_PAGE
+     (if it doesn't, open that link yourself). Log in with GitHub if asked.
+  2. Under "Generate Tokens", type any name, e.g. nightwatch-demo.
+  3. Click Generate, then Copy. The token is shown only once.
+  4. Come back here and paste it. It stays hidden while you paste.
+EOF
+  if [[ "$(uname)" = Darwin ]]; then open "$TOKEN_PAGE"; else xdg-open "$TOKEN_PAGE" >/dev/null 2>&1 || true; fi
+  SONAR=""
+  for attempt in 1 2 3; do
+    printf 'Paste your SonarCloud token, then press Enter: '
+    read -rs SONAR; echo
+    SONAR="${SONAR//[[:space:]]/}"
+    if [[ -z "$SONAR" ]]; then
+      echo "Nothing was pasted. Try again."
+    elif ! sonar_get "$SONAR" authentication/validate | grep -q '"valid":true'; then
+      echo "SonarCloud did not accept that token. Copy it again from $TOKEN_PAGE and paste it."
+    elif ! sonar_get "$SONAR" "components/show?component=ujj14kal_nightwatch-target" >/dev/null; then
+      fail "The token works, but your account can't see the ujj14kal organization yet. Ask Ujjwal to add you as a member."
+    else
+      echo "Token accepted."
+      break
+    fi
+    SONAR=""
+    [[ "$attempt" -eq 3 ]] && fail "No valid SonarCloud token after 3 tries."
+  done
   umask 077
   {
     echo "SONAR_HOST_URL=https://sonarcloud.io"
@@ -102,11 +137,16 @@ if [[ ! -f .env ]]; then
     echo "GITHUB_API_URL=https://api.github.com"
   } > .env
   unset SONAR
-  echo ".env written (only readable by you; git ignores it)."
+  echo "Settings saved to $DIR/.env (only readable by you; git ignores it)."
 else
-  echo ".env already exists; keeping it."
+  echo "Using the settings already saved in $DIR/.env."
 fi
 
-say "5/5 Pull-the-plug demo (start your screen recording now)"
-sleep 3
+say "5/5 Pull-the-plug demo"
+cat <<'EOF'
+Start your screen recording now (on a Mac: Cmd + Shift + 5, then Record Entire Screen).
+The live log follows: each line shows the time, the agent and what it did.
+About halfway, a red banner shows NightWatch being killed on purpose; watch it restart and finish.
+EOF
+for s in 10 9 8 7 6 5 4 3 2 1; do printf '\rStarting in %2d s ' "$s"; sleep 1; done; echo
 exec bash scripts/demo-pull-the-plug.sh
