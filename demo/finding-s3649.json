@@ -1,0 +1,12 @@
+[
+  {
+    "key": "AaKKr9guu0pM1qG6bfMt",
+    "rule": "jssecurity:S3649",
+    "type": "VULNERABILITY",
+    "severity": "BLOCKER",
+    "file": "src/routes/users.js",
+    "line_range": { "start": 9, "end": 9 },
+    "message": "SQL Injection via unsanitized user input",
+    "effort_min": 30
+  }
+]
