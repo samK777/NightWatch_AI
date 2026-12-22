@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-command setup and run of the pull-the-plug demo on a fresh Mac or Linux machine.
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/samK777/NightWatch_AI/ujjwal/demo-pull-the-plug/scripts/demo-setup.sh)
+#   bash <(curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/samK777/NightWatch_AI/ujjwal/demo-pull-the-plug/scripts/demo-setup.sh)
 #
 # Installs whatever is missing (Homebrew, Node, jq, gh, git and Docker via Colima on macOS; apt, NodeSource
 # and get.docker.com on Debian/Ubuntu), signs in to GitHub, downloads NightWatch to ~/NightWatch_AI,
@@ -23,7 +23,7 @@ wait_docker() { for _ in $(seq 1 90); do docker_up && return 0; sleep 2; done; r
 if [[ "$(uname)" = Darwin ]]; then
   if ! command -v brew >/dev/null; then
     say "Installing Homebrew (press Enter and type your Mac password when asked)..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || fail "Homebrew install failed"
+    /bin/bash -c "$(curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || fail "Homebrew install failed"
   fi
   for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [[ -x "$b" ]] && eval "$("$b" shellenv)"; done
   need=()
@@ -49,10 +49,10 @@ elif command -v apt-get >/dev/null; then
   $SUDO apt-get update -qq || fail "apt-get update failed"
   $SUDO apt-get install -y -qq curl ca-certificates git jq gh || fail "apt-get install failed"
   if ! node_ok; then
-    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - && $SUDO apt-get install -y -qq nodejs || fail "Node install failed"
+    curl --proto '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/setup_22.x | $SUDO -E bash - && $SUDO apt-get install -y -qq nodejs || fail "Node install failed"
   fi
   if ! command -v docker >/dev/null; then
-    curl -fsSL https://get.docker.com | $SUDO sh || fail "Docker install failed"
+    curl --proto '=https' --tlsv1.2 -fsSL https://get.docker.com | $SUDO sh || fail "Docker install failed"
   fi
   $SUDO systemctl start docker 2>/dev/null
   if ! docker_up; then
