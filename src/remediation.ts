@@ -46,6 +46,7 @@ import type {
 } from "@future-agi/omega-core";
 import type { AgentName, FindingRecord, FindingState, FindingStatus, Outcome, ResultRecord } from "./contracts.ts";
 import { MAX_ATTEMPTS, newFindingState, parseFindingRecord, parseResultRecord } from "./contracts.ts";
+import { DOCKERFILE, checkDockerfileCommit } from "./dockerfile.ts";
 import type { FixerConfig, FixResult } from "./fixer.ts";
 import { discardBranch, runFixer } from "./fixer.ts";
 import { checkDiff, collectDiff } from "./guardrails.ts";
@@ -53,7 +54,7 @@ import { compareRuns, summarize } from "./regression.ts";
 import { RunLog } from "./runlog.ts";
 import type { SandboxConfig } from "./sandbox.ts";
 import { resolveAllowedDir, resolveInside, safeStem } from "./paths.ts";
-import { runTestsInSandbox } from "./sandbox.ts";
+import { runTestsInBuiltImage, runTestsInSandbox } from "./sandbox.ts";
 import type { ValidatorConfig } from "./validator.ts";
 import { runValidator } from "./validator.ts";
 
@@ -94,6 +95,8 @@ export interface StepContext {
   step: string;
   /** Failed attempts on this finding before this run. */
   attempts: number;
+  /** Why the last attempt failed; set on a retry only. */
+  previousFailure?: string;
   now: () => Date;
 }
 
@@ -291,21 +294,35 @@ function defaultDeps(opts: RemediationOptions, runId: string): RemediationDeps {
     if (!opts.fixer) throw new Error("no target repo configured (options.fixer)");
     return opts.fixer;
   };
+  const checkFix = (finding: FindingRecord, fixed: FixedBranch): GuardReport => {
+    const cfg = fixer();
+    const head = fixed.commit ?? fixed.branch;
+    const { violations } = checkDiff(collectDiff(cfg.repoDir, cfg.baseRef, head), { flaggedFile: finding.file });
+    if (violations.length === 0 && finding.file === DOCKERFILE) violations.push(...checkDockerfileCommit(cfg.repoDir, cfg.baseRef, head, finding));
+    return { ok: violations.length === 0, violations };
+  };
   return {
     validate: (finding, ctx) => runValidator(fixer().repoDir, finding, ctx, opts.validator),
     fix: (finding, ctx) => runFixer(finding, fixer(), ctx),
-    regress: async (_finding, fixed) => {
+    regress: async (finding, fixed) => {
       const cfg = fixer();
       if (!opts.sandbox) throw new Error("no sandbox configured (options.sandbox)");
-      const base = await runTestsInSandbox(cfg.repoDir, cfg.baseRef, opts.sandbox);
-      const branch = await runTestsInSandbox(cfg.repoDir, fixed.commit ?? fixed.branch, opts.sandbox);
+      const builds = finding.file === DOCKERFILE;
+      if (builds) {
+        // A build runs the commands in the edited file with network access, so the guard rails come first here.
+        const { violations } = checkFix(finding, fixed);
+        if (violations.length > 0) {
+          const reasons = violations.map((v) => `not built, guard rails rejected the diff: ${v}`);
+          return { verdict: "FAIL", reasons, summary: `FAIL: ${reasons[0]}` };
+        }
+      }
+      const runTests = builds ? runTestsInBuiltImage : runTestsInSandbox;
+      const base = await runTests(cfg.repoDir, cfg.baseRef, opts.sandbox);
+      const branch = await runTests(cfg.repoDir, fixed.commit ?? fixed.branch, opts.sandbox);
       const v = compareRuns(base, branch);
-      return { verdict: v.verdict, reasons: v.reasons, summary: summarize(base, branch, v) };
+      return { verdict: v.verdict, reasons: v.reasons, summary: `${summarize(base, branch, v)}${builds ? " (each in an image built from its own Dockerfile)" : ""}` };
     },
-    guard: (finding, fixed) => {
-      const cfg = fixer();
-      return checkDiff(collectDiff(cfg.repoDir, cfg.baseRef, fixed.commit ?? fixed.branch), { flaggedFile: finding.file });
-    },
+    guard: checkFix,
     discard: (fixed) => {
       const cfg = fixer();
       discardBranch(cfg, fixed.branch, fixed.worktree ?? join(cfg.worktreeRoot, fixed.branch.replace("/", "-")), runId);
@@ -369,7 +386,9 @@ async function step(
   safeLog(ctx, { agent: s.agent, finding_id: ctx.findingId, step: stepLabel(k), action: `start ${s.id}`, result: `status ${s.status}` });
   const now = () => ctx.deps.now();
   const t0 = now().getTime();
-  return toJson(await body({ runId: prev.carry.run_id, step: stepLabel(k), attempts: prev.carry.attempts, now }, t0));
+  const lastError = prev.carry.attempts > 0 ? readFindingState(ctx.stateDir, ctx.findingId)?.last_error : null;
+  const c: StepContext = { runId: prev.carry.run_id, step: stepLabel(k), attempts: prev.carry.attempts, now, ...(lastError ? { previousFailure: lastError } : {}) };
+  return toJson(await body(c, t0));
 }
 
 /** Discards a failed branch; a cleanup error is added to the evidence, never thrown. */
@@ -557,7 +576,8 @@ function saver(ctx: Ctx): (event: AgentWorkflowStreamEvent) => void {
       status: handoff.status,
       branch: handoff.branch,
       attempts: carry.attempts,
-      ...(carry.last?.outcome === "fail" ? { last_error: carry.last.reason } : {}),
+      // Also for skips and needs_human, so the Morning Report can say why.
+      ...(carry.last && carry.last.outcome !== "ok" ? { last_error: carry.last.reason } : {}),
     });
     const rec = carry.last;
     if (!rec) {
@@ -671,7 +691,7 @@ export async function runRemediation(finding: FindingRecord, opts: RemediationOp
     ctx = contextFor({ ...opts }, runId, findingId, restarts);
     rmSync(checkpointPath(opts.stateDir, findingId), { force: true });
     const state = before && before.run_id === runId ? before : newFindingState(runId, findingId, ctx.deps.now());
-    writeJsonAtomic(statePath(opts.stateDir, findingId), { ...state, status: "queued", attempts, restarts, branch: null, updated_at: ctx.deps.now().toISOString() });
+    writeJsonAtomic(statePath(opts.stateDir, findingId), { ...state, status: "queued", attempts, restarts, branch: null, last_error: before?.last_error ?? null, updated_at: ctx.deps.now().toISOString() });
     safeLog(ctx, { agent: "system", finding_id: findingId, step: stepLabel(1), action: "start", result: `remediation run, attempt ${attempts + 1} of ${MAX_ATTEMPTS}` });
     const input: RunInput = { run_id: runId, finding: parsed, attempts };
     const out = await buildRunner(ctx).run(remediationWorkflow(), { input: toJson(input) as JsonValue });

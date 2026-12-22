@@ -247,6 +247,9 @@ export function resolveNightShiftConfig(flags: NightShiftFlags, env: NodeJS.Proc
     problems.push(e instanceof ConfigError ? e.message : String(e));
   }
   const allowBlockedAudit = flags["allow-blocked-audit"] === true;
+  if (auditConfig?.github.token && !auditConfig.github.repo) {
+    warnings.push("GITHUB_TOKEN is set but GITHUB_REPO is not: no pull requests will be opened, fixes stay on this machine. Set GITHUB_REPO=owner/repo in .env");
+  }
   if (auditConfig) {
     const missing = missingForLiveSonar(auditConfig);
     const scanner = findExecutable(auditConfig.sonar.scanner, env);

@@ -107,10 +107,15 @@ test("C2 secrets are redacted before they are written: env values and token patt
   assert.match(e.result, /short abc stays; task-list stays; \/usr\/bin stays/);
 });
 
-test("the public SonarCloud project key is not treated as a secret; other *_KEY values still are", () => {
-  const env = { SONAR_PROJECT_KEY: "ujj14kal_nightwatch-target", MODEL_API_KEY: "model-key-value-123" };
+test("the public SonarCloud project keys are not treated as secrets; other *_KEY values still are", () => {
+  const env = { SONAR_PROJECT_KEY: "ujj14kal_nightwatch-target", SONAR_VERIFY_PROJECT_KEY: "ujj14kal_nightwatch-target-verify", MODEL_API_KEY: "model-key-value-123" };
   assert.deepEqual(secretValues(env), ["model-key-value-123"]);
   assert.equal(redact("project ujj14kal_nightwatch-target key model-key-value-123", env), `project ujj14kal_nightwatch-target key ${REDACTED}`);
+});
+
+test("a verify project dashboard link survives redaction", () => {
+  const url = "https://sonarcloud.io/dashboard?id=ujj14kal_nightwatch-target-verify";
+  assert.equal(redact(url, { SONAR_VERIFY_PROJECT_KEY: "ujj14kal_nightwatch-target-verify" }), url);
 });
 
 test("redact() and secretValues() work on their own", () => {

@@ -102,7 +102,7 @@ function checkVerifyProject(cfg: SonarConfig): void {
 }
 
 /** Scanner -D options. The token is deliberately absent (see scannerEnv). */
-export function scannerArgs(cfg: SonarConfig, o: { branch: string; baseDir: string; workDir: string }): string[] {
+export function scannerArgs(cfg: SonarConfig, o: { branch: string; baseDir: string; workDir: string; version?: string }): string[] {
   // With a verify project the fix goes to that project's main branch, so no branch name is sent.
   checkVerifyProject(cfg);
   const verify = cfg.verifyProjectKey?.trim() || null;
@@ -112,6 +112,7 @@ export function scannerArgs(cfg: SonarConfig, o: { branch: string; baseDir: stri
     ...(verify ? [] : [`-Dsonar.branch.name=${o.branch}`]),
     `-Dsonar.projectBaseDir=${o.baseDir}`,
     `-Dsonar.working.directory=${o.workDir}`,
+    ...(o.version ? [`-Dsonar.projectVersion=${o.version}`] : []),
   ];
   if (cfg.organization) args.splice(2, 0, `-Dsonar.organization=${cfg.organization}`);
   return args;
@@ -247,18 +248,20 @@ async function scan(input: ReanalyzeInput, cfg: AuditConfig, deps: ReanalyzeDeps
   }
 
   const tmp = mkdtempSync(join(deps.tmpRoot ?? tmpdir(), "nw-sonar-"));
-  const tree = join(tmp, "src");
-  const work = join(tmp, "scannerwork");
-  let added = false;
-  try {
+  const trees: string[] = [];
+
+  /** Checks a commit out into its own folder, scans it and waits until SonarQube has processed the report. */
+  const analyse = async (commit: string, name: string, version?: string) => {
+    const tree = join(tmp, name);
+    const work = join(tmp, `${name}-scannerwork`);
     try {
-      git(input.repoDir, ["worktree", "add", "--detach", tree, tip]);
-      added = true;
+      git(input.repoDir, ["worktree", "add", "--detach", tree, commit]);
+      trees.push(tree);
     } catch (e) {
-      throw new SonarError("scan_failed", `cannot check out ${tip.slice(0, 12)}: ${e instanceof Error ? e.message : String(e)}`);
+      throw new SonarError("scan_failed", `cannot check out ${commit.slice(0, 12)}: ${e instanceof Error ? e.message : String(e)}`);
     }
 
-    const r = await run(cfg.sonar.scanner, scannerArgs(cfg.sonar, { branch: input.branch, baseDir: tree, workDir: work }), {
+    const r = await run(cfg.sonar.scanner, scannerArgs(cfg.sonar, { branch: input.branch, baseDir: tree, workDir: work, version }), {
       cwd: tree,
       env: scannerEnv(cfg.sonar, deps.env ?? process.env),
       timeoutMs: deps.scanTimeoutMs ?? SCAN_TIMEOUT_MS,
@@ -278,7 +281,11 @@ async function scan(input: ReanalyzeInput, cfg: AuditConfig, deps: ReanalyzeDeps
       sleep: deps.sleep,
       now: deps.now,
     });
+    return { report, task };
+  };
 
+  try {
+    const { report, task } = await analyse(tip, "src");
     let analysisId: string | undefined;
     if (verifyKey) {
       if (!task.analysisId?.trim()) throw new SonarError("task_failed", `verify task ${task.id} has no analysisId`);
@@ -291,6 +298,18 @@ async function scan(input: ReanalyzeInput, cfg: AuditConfig, deps: ReanalyzeDeps
       fixClient.qualityGate(fixBranch, analysisId),
     ]);
     if (analysisId) await fixClient.assertLatestAnalysis(analysisId, tip);
+    if (verifyKey && gate.status !== "OK") {
+      // The verify project's main keeps what this fix introduced as "new code", which would fail the gate for
+      // every later fix. Scan the code before the fix under its own version: with the "previous version" new
+      // code definition, the next fix is then compared with this clean baseline. This verdict is unaffected.
+      try {
+        const before = git(input.repoDir, ["rev-parse", "--verify", `${tip}^1^{commit}`]).trim();
+        await analyse(before, "baseline", `nightwatch-baseline-${tip.slice(0, 12)}`);
+      } catch (e) {
+        const why = redact(e instanceof Error ? e.message : String(e), cfg.sonar.token).replace(/\s+/g, " ");
+        process.stderr.write(`verify project baseline not reset; the next fix may be rejected: ${why}\n`);
+      }
+    }
     return buildEvidence({
       finding: input.finding,
       branch: input.branch,
@@ -302,7 +321,7 @@ async function scan(input: ReanalyzeInput, cfg: AuditConfig, deps: ReanalyzeDeps
       dashboardUrl: report.dashboardUrl ?? fixClient.dashboardUrl(fixBranch),
     });
   } finally {
-    if (added) {
+    for (const tree of trees) {
       try {
         git(input.repoDir, ["worktree", "remove", "--force", tree]);
       } catch {

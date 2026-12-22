@@ -49,8 +49,8 @@ export const RUN_LOG_FIELDS = [
 export const REDACTED = "[REDACTED]";
 const SECRET_NAME_RE = /(_TOKEN|_KEY|_SECRET)$/;
 const ALWAYS_SECRET = new Set(["SONAR_TOKEN", "GITHUB_TOKEN"]);
-/** Names that match SECRET_NAME_RE but hold public identifiers (a SonarCloud project key is in every issue URL). */
-const NEVER_SECRET = new Set(["SONAR_PROJECT_KEY"]);
+/** Names that match SECRET_NAME_RE but hold public identifiers (a SonarCloud project key is in every dashboard URL). */
+const NEVER_SECRET = new Set(["SONAR_PROJECT_KEY", "SONAR_VERIFY_PROJECT_KEY"]);
 const MIN_SECRET_LENGTH = 8;
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${REDACTED}`],

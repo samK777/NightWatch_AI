@@ -199,7 +199,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   if (now().getTime() >= deadline) out.stopped_by = "max-hours";
   if (o.finalReport) {
     try {
-      o.finalReport();
+      await o.finalReport();
     } catch (err) {
       note("report error", `final Morning Report not written: ${message(err)}`);
     }
