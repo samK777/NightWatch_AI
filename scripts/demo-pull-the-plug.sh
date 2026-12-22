@@ -22,19 +22,19 @@ REPO="${DEMO_TARGET_REPO:-ujj14kal/nightwatch-target}"
 ID="demo-plug-$(date +%H%M%S)"
 STATE=".nightwatch/$ID"
 LOG="runs/$ID.jsonl"
-if [ -z "${DOCKER_HOST:-}" ] && [ -S "$HOME/.colima/default/docker.sock" ]; then
+if [[ -z "${DOCKER_HOST:-}" && -S "$HOME/.colima/default/docker.sock" ]]; then
   export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 fi
 export GITHUB_REPO="$REPO"
 
 bold() { printf '\n\033[1;%sm==== %s ====\033[0m\n\n' "$1" "$2"; }
 fail() { printf '\033[1;31m%s\033[0m\n' "$1"; exit 1; }
-seen() { [ -f "$LOG" ] && jq -e "select($1)" "$LOG" >/dev/null 2>&1; }
+seen() { [[ -f "$LOG" ]] && jq -e "select($1)" "$LOG" >/dev/null 2>&1; }
 wait_for() { # $1 jq filter, $2 seconds
   local i=0
   while ! seen "$1"; do
     sleep 1; i=$((i + 1))
-    [ "$i" -ge "$2" ] && return 1
+    [[ "$i" -ge "$2" ]] && return 1
   done
 }
 
@@ -43,8 +43,8 @@ docker info >/dev/null 2>&1 || fail "Docker is not running. Start Docker Desktop
 for tool in node npm jq gh git tirion; do
   command -v "$tool" >/dev/null || fail "Missing: $tool"
 done
-[ -f .env ] || fail "No .env here. Copy .env.example to .env and fill in the SonarCloud and GitHub values."
-[ -d node_modules ] || fail "Run 'npm ci' in this folder first."
+[[ -f .env ]] || fail "No .env here. Copy .env.example to .env and fill in the SonarCloud and GitHub values."
+[[ -d node_modules ]] || fail "Run 'npm ci --ignore-scripts' in this folder first."
 gh auth status >/dev/null 2>&1 || fail "Sign in to GitHub first: gh auth login"
 
 mkdir -p .e2e runs
@@ -75,7 +75,7 @@ node scripts/supervisor.ts --run-id "$ID" -- --loop --max-hours 1 --poll-interva
 SUP=$!
 
 # Live view of what each agent does.
-until [ -f "$LOG" ]; do sleep 1; kill -0 "$SUP" 2>/dev/null || { cat ".e2e/$ID-supervisor.out"; fail "The supervisor stopped."; }; done
+until [[ -f "$LOG" ]]; do sleep 1; kill -0 "$SUP" 2>/dev/null || { cat ".e2e/$ID-supervisor.out"; fail "The supervisor stopped."; }; done
 tail -n +1 -F "$LOG" 2>/dev/null | jq --unbuffered -r '
   select(.action != "heartbeat" and (.action | test("checkpoint") | not))
   | "\(.ts[11:19])  \(.agent | .[0:18] | . + (" " * (18 - length)))  \(.action): \(.result[0:110])"' &
@@ -105,5 +105,5 @@ kill -TERM "$SUP"; wait "$SUP" 2>/dev/null
 kill "$VIEW" 2>/dev/null
 echo; grep -E 'Morning Report|Desktop PDF' ".e2e/$ID-supervisor.out"
 PDF="$HOME/Desktop/NightWatch Report $ID.pdf"
-[ -f "$PDF" ] && open "$PDF"
-[ -n "${URL:-}" ] && open "$URL"
+[[ -f "$PDF" ]] && open "$PDF"
+[[ -n "${URL:-}" ]] && open "$URL"

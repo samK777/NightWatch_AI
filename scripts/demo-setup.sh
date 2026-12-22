@@ -16,7 +16,7 @@ BRANCH=ujjwal/demo-pull-the-plug
 say "1/5 Tools"
 need=()
 for t in node jq gh git; do command -v "$t" >/dev/null || need+=("$t"); done
-if [ "${#need[@]}" -gt 0 ]; then
+if [[ "${#need[@]}" -gt 0 ]]; then
   if command -v brew >/dev/null; then
     brew install "${need[@]}" || fail "brew install failed"
   else
@@ -27,7 +27,7 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a
   || fail "Node 22.18 or newer is needed (have $(node -v)). On a Mac: brew upgrade node"
 command -v tirion >/dev/null || fail "Tirion is not on PATH. Install it and sign in first."
 if ! docker info >/dev/null 2>&1; then
-  [ "$(uname)" = Darwin ] && open -a Docker 2>/dev/null
+  [[ "$(uname)" = Darwin ]] && open -a Docker 2>/dev/null
   say "Waiting for Docker to start..."
   for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
   docker info >/dev/null 2>&1 || fail "Docker is not running. Start Docker Desktop and run this again."
@@ -39,20 +39,20 @@ gh api repos/ujj14kal/nightwatch-target --jq '.permissions.push' 2>/dev/null | g
   || fail "Your GitHub account can't push to ujj14kal/nightwatch-target yet. Accept the collaborator invite first."
 
 say "3/5 Download NightWatch to $DIR"
-if [ -d "$DIR/.git" ]; then
+if [[ -d "$DIR/.git" ]]; then
   git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" checkout -q "$BRANCH" && git -C "$DIR" pull -q --ff-only origin "$BRANCH" \
     || fail "Could not update $DIR"
 else
   git clone -q -b "$BRANCH" https://github.com/samK777/NightWatch_AI.git "$DIR" || fail "Could not download NightWatch"
 fi
 cd "$DIR" || exit 1
-npm ci --no-audit --no-fund >/dev/null || fail "npm ci failed"
+npm ci --ignore-scripts --no-audit --no-fund >/dev/null || fail "npm ci failed"
 
 say "4/5 Settings (.env)"
-if [ ! -f .env ]; then
+if [[ ! -f .env ]]; then
   printf 'Paste your SonarCloud token (sonarcloud.io > My Account > Security), then Enter: '
   read -rs SONAR; echo
-  [ -n "$SONAR" ] || fail "No token entered"
+  [[ -n "$SONAR" ]] || fail "No token entered"
   umask 077
   {
     echo "SONAR_HOST_URL=https://sonarcloud.io"
