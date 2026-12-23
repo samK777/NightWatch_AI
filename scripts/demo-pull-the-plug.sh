@@ -36,6 +36,7 @@ wait_for() { # $1 jq filter, $2 seconds
     sleep 1; i=$((i + 1))
     [[ "$i" -ge "$2" ]] && return 1
   done
+  return 0
 }
 
 pgrep -f 'run-id final-six-hour' >/dev/null && fail "The final six-hour run is still going. Run this after it ends."
