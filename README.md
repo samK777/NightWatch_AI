@@ -1,6 +1,8 @@
 # NightWatch_AI
 Autonomous multi-agent AI security system that discovers, validates and remediates vulnerabilities in web applications overnight.
 
+**AI tools used:** Tirion only, as the coding agent that writes each fix and the tool the team built NightWatch with. No other AI tools were used. Omega (`@future-agi/omega-core`) is the agent orchestration library, and SonarQube Cloud is the static analyser.
+
 ## Run the whole night shift
 
 ```sh
