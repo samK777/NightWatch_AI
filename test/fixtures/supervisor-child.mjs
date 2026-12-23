@@ -58,7 +58,9 @@ switch (values.mode) {
       beat();
       break;
     }
-    writeFileSync(file, JSON.stringify({ run_id: runId, finding_id: finding, status: "fixing", branch: null, pr_url: null, attempts: 0, last_error: null, created_at: now, updated_at: now, restarts: 0 }));
+    // Atomic like the real runner, so readers never see a half-written file.
+    writeFileSync(`${file}.tmp`, JSON.stringify({ run_id: runId, finding_id: finding, status: "fixing", branch: null, pr_url: null, attempts: 0, last_error: null, created_at: now, updated_at: now, restarts: 0 }));
+    renameSync(`${file}.tmp`, file);
     setTimeout(() => process.exit(1), after);
     break;
   }
